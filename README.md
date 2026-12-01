@@ -82,7 +82,7 @@ Model discovery runs through the same protocol Pi uses for chat, so no extra log
 |---|---|
 | `/local-cli` | Detected executables |
 | `/local-cli status` | What the current session's last turn is doing |
-| `/local-cli doctor` | Executables, catalog source, bridge, resume setting, and last turn |
+| `/local-cli doctor` | Executables, catalog source, Antigravity home, bridge, resume setting, and last turn |
 | `/local-cli doctor probe` | Query catalogs now (no inference, does not change enabled models) |
 | `/local-cli usage` | Pi context budget, CLI-reported context, token usage, and official CLI quota |
 
@@ -109,9 +109,25 @@ Claude Code itself must be a native executable; only the ACP adapter may be an n
 | Environment variable | Effect |
 |---|---|
 | `PI_LOCAL_CLI_CONFIG` | Absolute path to an alternative executable config |
+| `PI_LOCAL_CLI_AGY_HOME` | Existing absolute home directory for Antigravity only; defaults to Pi's home |
 | `PI_LOCAL_CLI_AGY_RESUME=0` | Disable on-disk Antigravity checkpoints; keep in-process reuse only |
 
 The executable config belongs to the extension user. It is never read from the project being worked on: only configure binaries and scripts you trust, because they run as you.
+
+### Pi Web and CLI login directories
+
+Pi Web services can have a different home directory from your SSH terminal. Finding `agy` does not mean it can see the same login: for example, a service with `HOME=/var/lib/pi-web` will not use a login under `/root`. Run `/local-cli doctor probe` to check the catalog and see the Antigravity home in use.
+
+Either sign in by running `HOME=/var/lib/pi-web agy` as the service's OS user, or explicitly select an existing signed-in home for the plugin:
+
+```ini
+# systemd service override, under [Service]
+Environment=PI_LOCAL_CLI_AGY_HOME=/root
+```
+
+Use your own signed-in home; `/root` is suitable only for a service that can already access it. After editing a systemd override, run `systemctl daemon-reload`, restart Pi Web, and refresh **Local CLI**'s model catalog. Setting this variable in an SSH terminal alone does not change an existing service.
+
+The override applies to model discovery, chat and quota checks. It changes only the Antigravity child process's `HOME` (and `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` on Windows). Explicit `XDG_CONFIG_HOME` and `GEMINI_CLI_HOME` settings remain in effect and are shown by doctor. It does not copy credentials, change the OS user, or automatically search other users' login directories.
 
 ## Design
 
@@ -206,6 +222,7 @@ Codex keeps in-process threads only: an `ephemeral: true` thread has no rollout 
 |---|---|
 | A CLI is missing from `/model` | `/local-cli doctor`, then `doctor probe`; pin the path in `.local-agents.json` if needed |
 | Only `-default` models appear | Refresh the catalog in Pi Web or run `/local-cli doctor probe`; the CLI may be signed out |
+| `agy models` works over SSH but Pi Web finds no models | Compare doctor's Antigravity home with the terminal's home; sign in as the service user or set `PI_LOCAL_CLI_AGY_HOME` in the service environment |
 | Antigravity model has no thinking levels | Discovery fell back to `agy models`, which fixes the model set but may not describe thinking levels |
 | Turn hangs while a tool runs | `/local-cli status`; the wait is bounded, and a lost bridge is reported rather than retried |
 | Resume never happens (Antigravity) | Turn must have completed, the history prefix must match, and the checkpoint must be under 6 hours old |

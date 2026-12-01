@@ -71,6 +71,18 @@ test('falls back to agy models when ACP omits a catalog', async (t) => {
   assert.match(backend.catalogAttempt('antigravity').note, /acp: no models returned/);
 });
 
+test('signed-out model discovery explains the Pi home and keeps the last known catalog', async (t) => {
+  const { backend } = await harness(t, 'signed-out');
+  const previous = { antigravity: { source: 'acp', checkedAt: 0, models: [{ id: 'previous-model' }] } };
+  const { next } = await backend.refreshCatalog(previous, undefined, true);
+  assert.deepEqual(next.antigravity, previous.antigravity);
+  const { note } = backend.catalogAttempt('antigravity');
+  assert.match(note, /check CLI sign-in/);
+  assert.match(note, /same home and OS user as Pi/);
+  assert.match(note, /PI_LOCAL_CLI_AGY_HOME/);
+  assert.doesNotMatch(note, /fixture-private-login-detail/);
+});
+
 test('maps a CLI effort suffix only when ACP offers its base model and effort', async (t) => {
   const { chat } = await harness(t, 'base-effort');
   const res = await chat({ model: 'antigravity-gemini-3.8-flash-high', messages: [{ role: 'user', content: 'probe' }] });

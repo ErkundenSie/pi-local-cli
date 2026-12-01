@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/compat';
 import { createBridgeServer } from './lib/bridge-server.mjs';
+import { agyHomeDiagnostic } from './lib/agy-home.mjs';
 import { catalogModels, restoreCatalog } from './lib/catalog.mjs';
 import { codexContextWindows } from './lib/codex-metadata.mjs';
 import { readCliQuotas } from './lib/cli-quota.mjs';
@@ -171,7 +172,7 @@ export default function (pi) {
           : 'no catalog — use Refresh Model Catalog or /local-cli doctor probe';
         return `${label}: ${result}${attempt?.note ? ` (last check: ${attempt.note})` : ''}`;
       });
-      if (action) lines.push(formatDiagnostics({
+      if (action) lines.push(agyHomeDiagnostic(), formatDiagnostics({
         resumeEnabled: process.env.PI_LOCAL_CLI_AGY_RESUME !== '0',
         bridge: mcp.status(),
         status: backend.turnStatus(ctx.sessionManager.getSessionId()),

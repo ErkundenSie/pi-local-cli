@@ -1,7 +1,10 @@
 import { createInterface } from 'node:readline';
 
 const native = process.argv[2] === 'codex';
-if (process.argv[2] === 'antigravity' && process.argv.includes('/usage')) {
+if (process.argv[3] === 'signed-out' && process.argv.at(-1) === 'models') {
+  process.stderr.write('Error: Please sign in to view available models. fixture-private-login-detail\n');
+  process.exit(1);
+} else if (process.argv[2] === 'antigravity' && process.argv.includes('/usage')) {
   process.stdout.write(JSON.stringify({ command: { name: 'usage', data: { groups: [
     { name: 'Gemini', buckets: [{ window: '5h', remaining_fraction: 0.75 }] },
   ] } } }), () => process.exit(0));
@@ -37,6 +40,10 @@ for await (const line of lines) {
     case 'config/read': reply(id, { config: { model_provider: 'openai', openai_base_url: '' } }); break;
     case 'account/read': reply(id, { account: { type: 'chatgpt', email: 'fixture@example.invalid' }, requiresOpenaiAuth: true }); break;
     case 'session/new':
+      if (process.argv[3] === 'signed-out') {
+        send({ id, error: { code: -32000, message: 'Please sign in. fixture-private-login-detail' } });
+        break;
+      }
       if (process.argv[3] === 'catalog-fallback') { reply(id, { sessionId: 'acp-session' }); break; }
       reply(id, { sessionId: 'acp-session', configOptions: [
         { id: 'model', category: 'model', currentValue: models[0].value, options: models },

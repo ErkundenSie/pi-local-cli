@@ -81,7 +81,7 @@ local-cli/<agent>-default          由 CLI 决定使用哪个模型
 |---|---|
 | `/local-cli` | 查看检测到的可执行文件 |
 | `/local-cli status` | 当前会话上一轮正在做什么 |
-| `/local-cli doctor` | 可执行文件、目录来源、桥接、恢复设置和最近一轮状态 |
+| `/local-cli doctor` | 可执行文件、目录来源、Antigravity 主目录、桥接、恢复设置和最近一轮状态 |
 | `/local-cli doctor probe` | 立即查询目录（不推理，不修改启用列表） |
 | `/local-cli usage` | Pi 上下文预算、CLI 上报的上下文、Token 用量及官方配额 |
 
@@ -108,9 +108,25 @@ Claude Code 本体必须是原生可执行文件；只有 ACP 适配器可以是
 | 环境变量 | 作用 |
 |---|---|
 | `PI_LOCAL_CLI_CONFIG` | 指定其他可执行文件配置的绝对路径 |
+| `PI_LOCAL_CLI_AGY_HOME` | 仅供 Antigravity 使用的已存在主目录绝对路径；默认继承 Pi 的主目录 |
 | `PI_LOCAL_CLI_AGY_RESUME=0` | 关闭 Antigravity 磁盘恢复点，仅保留进程内复用 |
 
 可执行文件配置属于插件使用者，不会从当前项目读取覆盖。只配置你信任的二进制和脚本，它们以你的身份运行。
+
+### Pi Web 与 CLI 的登录目录
+
+Pi Web 服务的主目录可能与 SSH 终端不同。能找到 `agy` 不代表能使用同一份登录：例如 `HOME=/var/lib/pi-web` 的服务无法使用 `/root` 下的登录。运行 `/local-cli doctor probe` 可以检查模型目录，并查看实际使用的 Antigravity 主目录。
+
+可以用服务的系统用户执行 `HOME=/var/lib/pi-web agy` 重新登录，也可以在插件启动环境中显式指定已有登录的主目录：
+
+```ini
+# systemd 服务覆盖配置，放在 [Service] 下
+Environment=PI_LOCAL_CLI_AGY_HOME=/root
+```
+
+请换成你自己的已登录目录；只有服务本来就能访问 `/root` 时才适用此例。修改 systemd 覆盖配置后，执行 `systemctl daemon-reload`、重启 Pi Web，再刷新 **Local CLI** 的模型目录。只在 SSH 终端设置变量不会改变已运行的服务。
+
+此设置统一用于模型扫描、对话和配额查询，仅修改 Antigravity 子进程的 `HOME`（Windows 下同时修改 `USERPROFILE`、`APPDATA`、`LOCALAPPDATA`）。显式设置的 `XDG_CONFIG_HOME`、`GEMINI_CLI_HOME` 仍然生效，doctor 会一并显示。插件不复制凭据、不切换系统用户，也不会自动搜索其他用户的登录目录。
 
 ## 设计原则
 
@@ -205,6 +221,7 @@ Codex 只保留进程内线程：`ephemeral: true` 的线程没有磁盘 rollout
 |---|---|
 | `/model` 中缺少某个 CLI | `/local-cli doctor`，再试 `doctor probe`；需要时在 `.local-agents.json` 固定路径 |
 | 只出现 `-default` 模型 | 在 Pi Web 刷新目录或运行 `/local-cli doctor probe`；CLI 可能未登录 |
+| SSH 中 `agy models` 正常，Pi Web 却扫描不到模型 | 比较 doctor 显示的 Antigravity 主目录与终端主目录；用服务用户登录，或在服务环境设置 `PI_LOCAL_CLI_AGY_HOME` |
 | Antigravity 模型没有思考级别 | 目录回退到 `agy models`，模型集合可用但可能不包含思考级别 |
 | 工具执行时轮次卡住 | `/local-cli status`；等待有上限，桥断开会被报告而不是重试 |
 | Antigravity 从不恢复 | 要求上一轮已完成、历史前缀匹配、恢复点未超过 6 小时 |
