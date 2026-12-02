@@ -7,11 +7,13 @@
 
 Use the AI coding CLIs you already have installed and signed in to as models inside [Pi](https://github.com/earendil-works/pi).
 
+Choose the Pi tool gateway (default), or **official CLI mode**, where the official runtime owns tools, MCP, skills, plugins and context while Pi displays and saves the conversation.
+
 Pi starts each CLI as a child process and speaks its native protocol over stdio — Codex App Server for Codex, ACP for the rest. The CLI keeps its own login and talks to its own vendor. Inference never reads credentials or proxies an account. Claude quota comes only from the official CLI command. Grok's last quota fallback may read its own login file, but it does not store, log, or show the token. No Magpie or Bun runtime is required. **Running a CLI locally is not the same as running a model offline.**
 
 [中文说明](./README.zh-CN.md)
 
-## Features
+## Features of the default Pi tool gateway
 
 - **Real model picker entries.** `/model` lists each CLI as `local-cli/<agent>-<model>`, with native model IDs discovered from the CLI itself.
 - **Native streaming.** Assistant text, reasoning text and token usage stream through as the CLI produces them.
@@ -81,12 +83,20 @@ Model discovery runs through the same protocol Pi uses for chat, so no extra log
 | Command | Purpose |
 |---|---|
 | `/local-cli` | Detected executables |
+| `/local-cli mode official\|pi` | Switch execution modes for this Pi session |
+| `/local-cli stop` | Cancel the native turn (the normal stop signal also works) |
+| `/local-cli new` | Start a fresh native session on the next input; keep Pi history |
+| `/local-cli send <input>` | Send raw input without Pi command/skill/template expansion |
 | `/local-cli status` | What the current session's last turn is doing |
 | `/local-cli doctor` | Executables, catalog source, Antigravity home, bridge, resume setting, and last turn |
 | `/local-cli doctor probe` | Query catalogs now (no inference, does not change enabled models) |
 | `/local-cli usage` | Pi context budget, CLI-reported context, token usage, and official CLI quota |
 
 ## Configuration
+
+Model and thinking picks remain available in official mode and apply to the next native turn. Reasoning levels must be supported by the official CLI; Pi's `off` restores the native default, which may still use reasoning. Context-window overrides change Pi's display budget, not the model's actual limit. `/local-cli usage` separately labels native context, token usage and quota, including reports that are unavailable.
+
+Pi Web chats can use `/local-cli mode official` and `/local-cli mode pi` to switch the current session. Select a Local CLI model first and finish or stop the current task before switching.
 
 Executables are resolved from `PATH`, common install locations, and the Codex Desktop bundle on Windows. To pin a path, copy `.local-agents.example.json` to `.local-agents.json` next to `index.mjs`:
 
@@ -109,6 +119,7 @@ Claude Code itself must be a native executable; only the ACP adapter may be an n
 | Environment variable | Effect |
 |---|---|
 | `PI_LOCAL_CLI_CONFIG` | Absolute path to an alternative executable config |
+| `PI_LOCAL_CLI_MODE=official` | Default new Local CLI conversations to official mode |
 | `PI_LOCAL_CLI_AGY_HOME` | Existing absolute home directory for Antigravity only; defaults to Pi's home |
 | `PI_LOCAL_CLI_AGY_RESUME=0` | Disable on-disk Antigravity checkpoints; keep in-process reuse only |
 
@@ -129,7 +140,26 @@ Use your own signed-in home; `/root` is suitable only for a service that can alr
 
 The override applies to model discovery, chat and quota checks. It changes only the Antigravity child process's `HOME` (and `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` on Windows). Explicit `XDG_CONFIG_HOME` and `GEMINI_CLI_HOME` settings remain in effect and are shown by doctor. It does not copy credentials, change the OS user, or automatically search other users' login directories.
 
-## Design
+## Official CLI mode
+
+Select a **Local CLI** model, then run:
+
+```text
+/local-cli mode official
+```
+
+Turn it off with `/local-cli mode pi`. Aliases: `/local-cli official on` and `/local-cli official off`. The choice is saved with the Pi conversation. To default new sessions to official mode, use the `--local-cli-official` flag or set `PI_LOCAL_CLI_MODE=official` in Pi Web's service environment and restart it.
+
+- **Native execution:** the official executable runs in the real project directory with its own configuration. The plugin does not disable its tools, MCP, skills, plugins or hooks, inject a Pi MCP bridge, or override its sandbox/approval policy. It bypasses the Chat Completions adapter.
+- **Pi is the display and transcript:** only new raw user input/images go to App Server/ACP. Pi's expanded skills, system prompt, tool schemas/results and transcript are not forwarded. Native text and thinking use Pi message events, producing normal user/assistant JSONL records. Native tool progress, usage and session IDs are kept as metadata. Pi tools are inactive for this selection and restored when you switch back or choose another provider.
+- **Native interaction:** approval requests, questions and MCP forms are shown to the user, never automatically accepted. Without an interactive UI, consent is declined. MCP URL steps are completed by the user in their browser.
+- **Native history:** follow-ups reuse the official session. Codex resumes its persisted thread; ACP uses `session/resume` or `session/load` only when advertised. Unsupported/refused recovery, a changed executable/login directory or an uncertain interrupted turn does not replay a task. Inspect official history and use `/local-cli new` to start fresh. Existing Pi history is not imported. Forking or rewinding Pi starts a separate native session; model changes within one CLI use native model selection.
+
+Use `/local-cli status` for the native session and `/local-cli usage` for native-reported usage. Pi reserves some slash commands before this plugin sees input; `/local-cli send <raw input>` bypasses Pi command/skill/template expansion. Native command support depends on the CLI's protocol; this is not every feature of its desktop/TUI. Pi summary/model-test/background inference is disabled in this mode so it cannot start extra native tasks.
+
+Other Pi extensions can remain loaded for the host UI; their task tools and injected context are not used by the official runtime. Other model providers are unaffected by this switch.
+
+## Design of the Pi tool gateway
 
 The CLI is only the brain. Pi keeps the scaffolding: conversation state, tools, permissions, hooks and result rendering. The extension does not call the CLI's built-in file, shell or web tools, and it does not store the CLI's login.
 
@@ -174,7 +204,7 @@ sequenceDiagram
 
 If that parked call is lost, the result is not sent again. A later message starts a new turn instead of replaying work that may already have run.
 
-## How it works
+## How the Pi tool gateway works
 
 ```
 Pi  ──Chat Completions──▶  in-process adapter  ──stdio JSON-RPC──▶  codex app-server / agy acp / grok agent / claude-agent-acp
@@ -202,6 +232,8 @@ A restart resumes that native session only when the previous turn completed, the
 Codex keeps in-process threads only: an `ephemeral: true` thread has no rollout on disk, so `thread/resume` after an App Server restart is impossible by design (verified on App Server 0.171.0). Grok and Claude Code do not use on-disk checkpoints yet.
 
 ## Notes on behavior
+
+The notes below describe the Pi tool gateway unless official mode is explicitly mentioned.
 
 - Context windows registered with Pi are per model:
   - **Antigravity CLI:** Gemini 4 Neon uses 512,000 tokens per [Antigravity's model docs](https://antigravity.google/docs/models#gemini-4-neon), even if the local panel displays more. Gemini 4 Carbon, Argon, Hydrogen, Gemini 3.8 Flash and Claude Opus/Sonnet 5.5 use 1,000,000, as checked in Antigravity CLI's [`/context` panel](https://antigravity.google/docs/cli/commands/context). GPT-OSS 120B uses 131,072. [Orchestrator](https://antigravity.google/docs/models#orchestrator) uses the smaller of the planner and Hydrogen executor budgets: 1,000,000 for Carbon/Argon and 512,000 for Neon, even though the local panel displays 1M for all three.
@@ -235,6 +267,14 @@ npm test          # simulated Codex App Server and ACP; no account quota
 npm run doctor    # list detected executables
 ```
 
+Official-mode integration against an installed Pi SDK (fake native agent, no vendor call/quota):
+
+```bash
+node scripts/check-official-pi.mjs /absolute/path/to/pi-coding-agent
+```
+
+This checks native project tools, raw skill input, ordinary Pi JSONL persistence and native recovery through Pi's real SDK.
+
 The suite covers streaming, usage, tool round-trips, cancellation, lost bridges and processes, checkpoint leases, resume matching and model discovery. Scripts that touch a real CLI or a real Pi Web spend real quota:
 
 ```bash
@@ -249,6 +289,8 @@ Layout:
 | Path | Purpose |
 |---|---|
 | `index.mjs` | Pi entry point: provider registration, commands, status reporting |
+| `lib/official-mode.mjs`, `lib/official-stream.mjs` | Mode switch, raw input capture, message display and persistence |
+| `lib/official-runner.mjs`, `lib/official-interaction.mjs` | Complete native turns, recovery, cancellation and native interactions |
 | `lib/provider.mjs` | Turn lifecycle: model routing, parking, reuse, checkpoints |
 | `lib/model-discovery.mjs`, `lib/catalog.mjs` | Executable detection and catalog discovery |
 | `lib/history.mjs` | History/tool fingerprints, prefix matching, continuation prompts |

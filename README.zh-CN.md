@@ -6,11 +6,13 @@
 
 把本机已安装并登录的 AI 编程 CLI 作为模型接入 [Pi](https://github.com/earendil-works/pi)。
 
+可保留默认的 Pi 工具桥模式，也可开启 **官方 CLI 托管模式**：工具、MCP、技能、插件和上下文由官方运行时管理，Pi 负责显示和保存聊天。
+
 Pi 以子进程方式启动 CLI，并通过 stdio 使用它自己的协议：Codex 走 App Server，其余走 ACP。CLI 使用自己的登录状态直接访问自己的供应商。推理不读取登录令牌，也不代理账号。Claude 配额只来自官方命令。Grok 的最后一道配额回退可能读取它自己的登录文件，但不保存、不记录、不展示令牌。不需要 Magpie 或 Bun。**本地启动 CLI 不等于离线推理。**
 
 [English](./README.md)
 
-## 特性
+## 默认 Pi 工具桥模式的特性
 
 - **真实的模型条目**：`/model` 中出现 `local-cli/<agent>-<model>`，具体型号由 CLI 自己报告。
 - **原生流式输出**：回复文本、思考文本和 token 用量随 CLI 产生而实时到达。
@@ -80,12 +82,20 @@ local-cli/<agent>-default          由 CLI 决定使用哪个模型
 | 命令 | 作用 |
 |---|---|
 | `/local-cli` | 查看检测到的可执行文件 |
+| `/local-cli mode official\|pi` | 为当前 Pi 会话切换执行模式 |
+| `/local-cli stop` | 停止原生任务，也支持正常停止信号 |
+| `/local-cli new` | 下次输入开启新的原生会话，保留 Pi 历史 |
+| `/local-cli send <输入>` | 提交原文，绕过 Pi 命令、技能和模板展开 |
 | `/local-cli status` | 当前会话上一轮正在做什么 |
 | `/local-cli doctor` | 可执行文件、目录来源、Antigravity 主目录、桥接、恢复设置和最近一轮状态 |
 | `/local-cli doctor probe` | 立即查询目录（不推理，不修改启用列表） |
 | `/local-cli usage` | Pi 上下文预算、CLI 上报的上下文、Token 用量及官方配额 |
 
 ## 配置
+
+官方模式下，模型和思考深度仍可在 Pi 中选择，从下一轮原生任务生效。具体思考档位须由官方 CLI 支持；Pi 的 `off` 表示恢复官方默认，并不保证关闭模型本身的推理。设置中的上下文窗口只调整 Pi 的统计预算，不会扩大官方模型的实际上限；`/local-cli usage` 会分开显示官方返回的上下文、用量和额度，缺失数据会标明未报告。
+
+在 Pi Web 聊天中也可以使用 `/local-cli mode official` 和 `/local-cli mode pi` 切换当前会话的模式。须先选择 Local CLI 模型，任务执行中不能切换。
 
 默认可执行文件从 `PATH`、常见安装目录以及 Windows 上的 Codex Desktop 包中查找。需要固定路径时，把 `.local-agents.example.json` 复制为 `index.mjs` 同目录下的 `.local-agents.json`：
 
@@ -108,6 +118,7 @@ Claude Code 本体必须是原生可执行文件；只有 ACP 适配器可以是
 | 环境变量 | 作用 |
 |---|---|
 | `PI_LOCAL_CLI_CONFIG` | 指定其他可执行文件配置的绝对路径 |
+| `PI_LOCAL_CLI_MODE=official` | 新的 Local CLI 会话默认开启官方托管模式 |
 | `PI_LOCAL_CLI_AGY_HOME` | 仅供 Antigravity 使用的已存在主目录绝对路径；默认继承 Pi 的主目录 |
 | `PI_LOCAL_CLI_AGY_RESUME=0` | 关闭 Antigravity 磁盘恢复点，仅保留进程内复用 |
 
@@ -128,7 +139,26 @@ Environment=PI_LOCAL_CLI_AGY_HOME=/root
 
 此设置统一用于模型扫描、对话和配额查询，仅修改 Antigravity 子进程的 `HOME`（Windows 下同时修改 `USERPROFILE`、`APPDATA`、`LOCALAPPDATA`）。显式设置的 `XDG_CONFIG_HOME`、`GEMINI_CLI_HOME` 仍然生效，doctor 会一并显示。插件不复制凭据、不切换系统用户，也不会自动搜索其他用户的登录目录。
 
-## 设计原则
+## 官方 CLI 托管模式
+
+先选择 **Local CLI** 下的模型，再执行：
+
+```text
+/local-cli mode official
+```
+
+用 `/local-cli mode pi` 关闭。也支持 `/local-cli official on`、`/local-cli official off`。选择随 Pi 会话保存。想让新会话默认开启，可以给 Pi 加启动参数 `--local-cli-official`，或在 Pi Web 服务环境中设置 `PI_LOCAL_CLI_MODE=official` 后重启。
+
+- **原生执行**：官方程序在真实项目目录运行，沿用自己的配置。插件不关闭它的工具、MCP、技能、插件或 hooks，不注入 Pi MCP 工具桥，也不强改沙箱和审批策略。不经过 Chat Completions 适配器。
+- **Pi 负责界面和记录**：只把新输入的原文和图片送到官方 App Server/ACP，不转发 Pi 展开的技能、系统提示、工具定义/结果和历史转录。原生文本和思考通过 Pi 消息事件显示，保存为普通用户/助手 JSONL 消息。原生工具进度、用量和会话 ID 作为元数据保留。此时 Pi 工具暂停参与，退出模式或切换其他 Provider 后恢复。
+- **原生交互**：官方审批、提问和 MCP 表单转交给用户处理，不自动同意；没有交互界面时拒绝授权。MCP 浏览器步骤由用户自己完成。
+- **原生历史**：后续输入复用官方会话。Codex 恢复持久化 Thread；ACP 只在声明支持时使用 `session/resume` 或 `session/load`。不支持/拒绝恢复、程序或登录目录变化、任务中断结果不明时，不重放任务。检查官方历史后用 `/local-cli new` 明确开始新会话。已有 Pi 历史不会自动导入。Pi 分叉或回到历史分支时另开原生会话；同一 CLI 内切换模型使用其原生模型选择。
+
+用 `/local-cli status` 查看原生会话，`/local-cli usage` 查看原生报告的用量。部分斜杠命令会先被 Pi 接管，可用 `/local-cli send <原始输入>` 绕过 Pi 命令、技能和模板展开。原生命令能否执行取决于 CLI 协议支持，不等于复制官方桌面/TUI 的全部功能。此模式禁用 Pi 摘要、模型测试等后台推理，避免启动额外的原生任务。
+
+其他 Pi 扩展仍可作为宿主界面的一部分加载，但其任务工具和注入上下文不参与官方运行时。此开关不影响其他模型 Provider。
+
+## Pi 工具桥模式的设计原则
 
 CLI 只作为大脑。Pi 保留手脚架：对话状态、工具、权限、钩子和结果渲染。插件不调用 CLI 自带的文件、命令或网页工具，也不保存 CLI 的登录状态。
 
@@ -173,7 +203,7 @@ sequenceDiagram
 
 如果挂起的调用已经丢失，结果不会再次发送。后续消息会开启新轮次，而不是重放可能已经执行过的操作。
 
-## 工作原理
+## Pi 工具桥的工作原理
 
 ```
 Pi  ──Chat Completions──▶  进程内适配层  ──stdio JSON-RPC──▶  codex app-server / agy acp / grok agent / claude-agent-acp
@@ -234,6 +264,14 @@ npm test          # 模拟 Codex App Server 和 ACP，不消耗账号额度
 npm run doctor    # 列出检测到的可执行文件
 ```
 
+针对已安装的 Pi SDK 检查官方托管模式（模拟原生代理，不调用供应商、不消耗额度）：
+
+```bash
+node scripts/check-official-pi.mjs /absolute/path/to/pi-coding-agent
+```
+
+此检查通过真实 Pi SDK 验证项目内原生工具、原始技能输入、普通 Pi JSONL 聊天落盘和原生会话恢复。
+
 测试覆盖流式输出、用量、工具往返、取消、桥与进程丢失、恢复点租约、恢复匹配和模型发现。以下脚本会使用真实 CLI 或真实 Pi Web，消耗真实额度：
 
 ```bash
@@ -248,6 +286,8 @@ node scripts/probe-codex-resume.mjs [codex-model-id]             # 临时线程�
 | 路径 | 作用 |
 |---|---|
 | `index.mjs` | Pi 入口：注册 provider、命令和状态上报 |
+| `lib/official-mode.mjs`、`lib/official-stream.mjs` | 模式开关、原文捕获、消息显示和落盘 |
+| `lib/official-runner.mjs`、`lib/official-interaction.mjs` | 完整原生回合、恢复、取消和原生交互 |
 | `lib/provider.mjs` | 轮次生命周期：模型路由、挂起、复用与恢复 |
 | `lib/model-discovery.mjs`、`lib/catalog.mjs` | 可执行文件探测与目录发现 |
 | `lib/history.mjs` | 历史/工具指纹、前缀匹配与续接提示 |

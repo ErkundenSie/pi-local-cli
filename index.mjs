@@ -2,7 +2,9 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/compat';
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { createBridgeServer } from './lib/bridge-server.mjs';
+import { installOfficialMode } from './lib/official-mode.mjs';
 import { agyHomeDiagnostic } from './lib/agy-home.mjs';
 import { catalogModels, restoreCatalog } from './lib/catalog.mjs';
 import { codexContextWindows } from './lib/codex-metadata.mjs';
@@ -49,6 +51,7 @@ function toPiModels(rows) {
 }
 
 export default function (pi) {
+  const official = installOfficialMode(pi, root, { createStream: createAssistantMessageEventStream });
   const mcp = createBridgeServer();
   let sessionContext;
   const backend = createBackend(root, {
@@ -119,17 +122,21 @@ export default function (pi) {
       });
     },
     stream(model, context, options) {
+      if (official.enabled(sessionContext)) return official.stream(model, context, options);
       return adapter.stream({ ...model, api: 'openai-completions', baseUrl: baseURL, compat }, context, optionsFor(model, options));
     },
     streamSimple(model, context, options) {
+      if (official.enabled(sessionContext)) return official.stream(model, context, options);
       return adapter.streamSimple({ ...model, api: 'openai-completions', baseUrl: baseURL, compat }, context, optionsFor(model, options));
     },
   });
 
   pi.registerCommand('local-cli', {
-    description: 'Local CLI: status, doctor [probe], or usage',
+    description: 'Local CLI: mode official|pi, stop, new, send, status, doctor [probe], or usage',
     async handler(args, ctx) {
       const action = args.trim();
+      try { if (await official.command(action, ctx)) return; }
+      catch (error) { ctx.ui.notify(error.message, 'error'); return; }
       if (action === 'status') {
         const status = backend.turnStatus(ctx.sessionManager.getSessionId());
         ctx.ui.notify(status ? `Local CLI · ${status.model}\n${status.detail}` : 'No Local CLI turn in this session yet.', 'info');
@@ -149,7 +156,7 @@ export default function (pi) {
         return;
       }
       if (action && action !== 'doctor' && action !== 'doctor probe') {
-        ctx.ui.notify('Usage: /local-cli [status | doctor [probe] | usage]', 'warning');
+        ctx.ui.notify('Usage: /local-cli [mode official|pi | official on|off | stop | new | send <prompt> | status | doctor [probe] | usage]', 'warning');
         return;
       }
       const probe = action === 'doctor probe';
@@ -172,7 +179,7 @@ export default function (pi) {
           : 'no catalog — use Refresh Model Catalog or /local-cli doctor probe';
         return `${label}: ${result}${attempt?.note ? ` (last check: ${attempt.note})` : ''}`;
       });
-      if (action) lines.push(agyHomeDiagnostic(), formatDiagnostics({
+      if (action) lines.push(`Execution mode: ${official.enabled(ctx) ? 'official CLI (native tools)' : 'Pi tool gateway'}`, agyHomeDiagnostic(), formatDiagnostics({
         resumeEnabled: process.env.PI_LOCAL_CLI_AGY_RESUME !== '0',
         bridge: mcp.status(),
         status: backend.turnStatus(ctx.sessionManager.getSessionId()),

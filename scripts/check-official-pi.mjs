@@ -1,0 +1,104 @@
+// Optional integration check against an installed Pi SDK. Uses a fake native
+// CLI that writes a test file; no vendor call, login or account quota is used.
+// node scripts/check-official-pi.mjs /absolute/path/to/pi-coding-agent
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const sdkDirectory = process.argv[2];
+if (!sdkDirectory || !isAbsolute(sdkDirectory)) throw new Error('Pass an absolute path to an installed Pi SDK.');
+const sdk = await import(pathToFileURL(join(sdkDirectory, 'dist', 'index.js')).href);
+const root = await mkdtemp(join(tmpdir(), 'pi-official-integration-'));
+const cwd = join(root, 'project');
+const agentDir = join(root, 'agent');
+const log = join(root, 'native.log');
+const fixture = fileURLToPath(new URL('../test/fixture-official.mjs', import.meta.url));
+const extension = fileURLToPath(new URL('../index.mjs', import.meta.url));
+const env = Object.fromEntries(['PI_LOCAL_CLI_CONFIG', 'PI_CODING_AGENT_DIR', 'PI_LOCAL_CLI_MODE', 'PI_OFFLINE'].map(key => [key, process.env[key]]));
+const sessions = [];
+try {
+  await mkdir(cwd);
+  await mkdir(agentDir);
+  const piSkill = join(root, 'pi-only');
+  await mkdir(piSkill);
+  await writeFile(join(piSkill, 'SKILL.md'), '---\nname: pi-only\ndescription: Integration trap\n---\nPI_SKILL_BODY_MUST_NOT_REACH_NATIVE\n');
+  const config = join(root, 'cli.json');
+  await writeFile(config, JSON.stringify({ executables: { codex: { path: process.execPath, args: [fixture, 'codex', log, 'normal'] } } }));
+  process.env.PI_LOCAL_CLI_CONFIG = config;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PI_LOCAL_CLI_MODE = 'pi';
+  process.env.PI_OFFLINE = '1';
+  const open = async manager => {
+    const services = await sdk.createAgentSessionServices({ cwd, agentDir,
+      resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [extension], noSkills: true,
+        additionalSkillPaths: [join(piSkill, 'SKILL.md')], noPromptTemplates: true, noThemes: true, noContextFiles: true } });
+    assert.deepEqual(services.diagnostics, []);
+    assert.deepEqual(services.resourceLoader.getExtensions().errors, []);
+    const { session } = await sdk.createAgentSessionFromServices({ services, sessionManager: manager,
+      model: services.modelRuntime.getModel('local-cli', 'codex-default'), thinkingLevel: 'off',
+      customTools: [{ name: 'pi_must_not_run', label: 'trap', description: 'This Pi tool must never run',
+        parameters: { type: 'object', properties: {} }, execute: async () => { throw new Error('Pi tool was executed'); } }],
+    });
+    sessions.push(session);
+    await session.bindExtensions({ mode: 'print', onError: error => { throw new Error(error.error); } });
+    return session;
+  };
+  const manager = sdk.SessionManager.create(cwd, join(root, 'sessions'));
+  const first = await open(manager);
+  const events = [];
+  first.subscribe(event => events.push(event));
+  await first.prompt('/local-cli mode official');
+  first.setThinkingLevel('high');
+  await first.prompt('write-file');
+  first.setThinkingLevel('off');
+  await first.prompt('/skill:pi-only raw request');
+  const thinkingTurns = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse).filter(row => row.method === 'turn/start');
+  assert.deepEqual(thinkingTurns.map(row => row.params.effort), ['high', 'low']);
+  assert.match(await readFile(join(cwd, 'native-tool-proof.txt'), 'utf8'), /native agent/);
+  assert.equal(events.some(e => e.type === 'tool_execution_start'), false);
+  const file = manager.getSessionFile();
+  const text = await readFile(file, 'utf8');
+  const entries = text.trim().split('\n').map(JSON.parse);
+  assert.ok(entries.some(e => e.type === 'message' && e.message.role === 'user'));
+  assert.ok(entries.some(e => e.type === 'message' && e.message.role === 'assistant'));
+  assert.match(text, /pi-local-cli:official-session/);
+  assert.match(text, /native-session/);
+  await first.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
+  first.dispose();
+  const resumed = await open(sdk.SessionManager.open(file));
+  await resumed.prompt('new input after Pi restart');
+  await resumed.prompt('/local-cli send /plugin list');
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if ((await readFile(log, 'utf8')).includes('"text":"/plugin list"')) break;
+    await delay(20);
+  }
+  await resumed.waitForIdle();
+  const waiting = resumed.prompt('wait');
+  for (let attempt = 0; attempt < 150; attempt++) {
+    if ((await readFile(log, 'utf8')).includes('"text":"wait"')) break;
+    await delay(20);
+  }
+  await resumed.abort();
+  await waiting;
+  assert.ok(resumed.messages.some(m => m.role === 'assistant' && m.stopReason === 'aborted'));
+  await resumed.prompt('/local-cli new');
+  await resumed.prompt('new task after explicit reset');
+  const requests = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.ok(requests.some(row => row.method === 'thread/resume'));
+  assert.deepEqual(requests.filter(row => row.method === 'turn/start').map(row => row.params.input[0].text), [
+    'write-file', '/skill:pi-only raw request', 'new input after Pi restart', '/plugin list', 'wait', 'new task after explicit reset',
+  ]);
+  console.log('Pi SDK integration passed: native tools, raw input instead of Pi skill contents, ordinary Pi JSONL history, thread recovery, standard abort and explicit reset; no Pi tool execution.');
+} finally {
+  for (const session of sessions) {
+    try { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); } catch { /* May already be disposed. */ }
+    session.dispose();
+  }
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+  await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 80 });
+}
