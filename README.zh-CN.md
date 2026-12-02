@@ -91,6 +91,7 @@ local-cli/<agent>-default          由 CLI 决定使用哪个模型
 | `/lc session on` 或 `/lc session off` | 仅为当前对话选择官方或 Pi 模式 |
 | `/lc session` | 打开当前对话的模式菜单，也可选择恢复跟随全局 |
 | `/lc session default` | 当前对话恢复跟随全局 |
+| `/lc handoff` 或 `/lc handoff on\|off` | 开启或关闭官方模式自动交接 Pi 上文（默认开启） |
 | `/lc help` | 查看短命令及帮助；`/lc` 是 `/local-cli` 的完整别名 |
 | `/local-cli mode official\|pi` | 全局切换执行模式，等同于 `/lc on\|off` |
 | `/local-cli stop` | 停止原生任务，也支持正常停止信号 |
@@ -129,6 +130,7 @@ Claude Code 本体必须是原生可执行文件；只有 ACP 适配器可以是
 |---|---|
 | `PI_LOCAL_CLI_CONFIG` | 指定其他可执行文件配置的绝对路径 |
 | `PI_LOCAL_CLI_MODE=official` | 未保存全局选择时，默认使用官方模式；`/lc off` 保存的全局选择优先于此变量 |
+| `PI_LOCAL_CLI_HANDOFF=0` | 未保存全局交接选择时，默认关闭官方模式自动带入 Pi 上文；`/lc handoff on` 保存的选择优先 |
 | `PI_LOCAL_CLI_AGY_HOME` | 仅供 Antigravity 使用的已存在主目录绝对路径；默认继承 Pi 的主目录 |
 | `PI_LOCAL_CLI_AGY_RESUME=0` | 仅在 Pi 工具桥模式中关闭 Antigravity 磁盘恢复点；不控制官方模式的原生会话恢复 |
 
@@ -159,12 +161,12 @@ Environment=PI_LOCAL_CLI_AGY_HOME=/root
 
 用 `/lc off` 全局关闭，或 `/lc on` 全局开启。长命令 `/local-cli mode official|pi` 和 `/local-cli official on|off` 也作用于全局。仅当前对话需要例外时，用 `/lc session on|off`；用 `/lc session default` 恢复跟随全局。
 
-全局选择保存在 `<agentDir>/local-cli/mode.json`，通常是 `~/.pi/agent/local-cli/mode.json`，同一 Pi 用户目录下的所有项目、会话和进程共用，重启后保留。优先级是：显式的 `session` 设置 > 保存的全局选择 > 启动参数或 `PI_LOCAL_CLI_MODE=official` > Pi 默认模式。首次全局切换后，旧版 `/lc on|off` 留在聊天里的模式记录不再单独固定该对话；已有 Pi 聊天历史仍不会自动导入官方上下文。
+全局选择保存在 `<agentDir>/local-cli/mode.json`，通常是 `~/.pi/agent/local-cli/mode.json`，同一 Pi 用户目录下的所有项目、会话和进程共用，重启后保留。优先级是：显式的 `session` 设置 > 保存的全局选择 > 启动参数或 `PI_LOCAL_CLI_MODE=official` > Pi 默认模式。首次全局切换后，旧版 `/lc on|off` 留在聊天里的模式记录不再单独固定该对话。
 
 - **原生执行**：官方程序在真实项目目录运行，沿用自己的配置。插件不关闭它的工具、MCP、技能、插件或 hooks，不注入 Pi MCP 工具桥，也不强改沙箱和审批策略。不经过 Chat Completions 适配器。
-- **Pi 负责界面和记录**：只把新输入的原文和图片送到官方 App Server/ACP，不转发 Pi 展开的技能、系统提示、工具定义/结果和历史转录。原生文本和思考通过 Pi 消息事件显示，保存为普通用户/助手 JSONL 消息。原生工具进度、用量和会话 ID 作为元数据保留。此时 Pi 工具暂停参与，退出模式或切换其他 Provider 后恢复。
+- **Pi 负责界面和记录**：默认不转发 Pi 展开的技能、系统提示、工具定义和原始工具结果；正常连续对话时只把新输入的原文和图片送到官方 App Server/ACP。跨模型/跨 CLI 切入或切回官方模式时，若存在官方会话尚未看到的 Pi 历史且未关闭 `/lc handoff`，插件会自动在本次消息前附带一段结构化 `<handoff_context>` 上下文交接块（Pi 自身仍只保存原始用户输入）。原生文本和思考通过 Pi 消息事件显示，保存为普通用户/助手 JSONL 消息。原生工具进度、用量和会话 ID 作为元数据保留。此时 Pi 工具暂停参与，退出模式或切换其他 Provider 后恢复。
 - **原生交互**：官方审批、提问和 MCP 表单转交给用户处理，不自动同意；没有交互界面时拒绝授权。MCP 浏览器步骤由用户自己完成。
-- **原生历史**：后续输入复用官方会话。Codex 恢复持久化 Thread；ACP 只在声明支持时使用 `session/resume` 或 `session/load`。不支持/拒绝恢复、程序或登录目录变化、任务中断结果不明时，不重放任务。检查官方历史后用 `/local-cli new` 明确开始新会话。已有 Pi 历史不会自动导入。Pi 分叉或回到历史分支时另开原生会话；同一 CLI 内切换模型使用其原生模型选择。
+- **原生历史与上下文交接**：同一官方 CLI 内连续对话直接复用原生会话，不重复发送历史。Codex 恢复持久化 Thread；ACP 只在声明支持时使用 `session/resume` 或 `session/load`。从其他模型或 Pi 模式首次切入官方模式、切换到另一个官方 CLI，或在 Pi 中切回历史分支（`/tree`）时，会自动带入当前分支的 Pi 上文（复用 Pi 压缩摘要、近期完整问答及只读会话路径）；若中途切去其他模型聊了几轮再切回同一个官方 CLI，则只增量补发漏掉的轮次。不支持/拒绝恢复、程序或登录目录变化、任务中断结果不明时，不重放任务；`/local-cli new` 会显式开启干净的新原生会话，不带入重置前的旧历史。可用 `/lc handoff off` 或 `PI_LOCAL_CLI_HANDOFF=0` 关闭自动交接。同一 CLI 内切换模型使用其原生模型选择。
 
 用 `/local-cli status` 查看原生会话，`/local-cli usage` 查看原生报告的用量。部分斜杠命令会先被 Pi 接管，可用 `/local-cli send <原始输入>` 绕过 Pi 命令、技能和模板展开。原生命令能否执行取决于 CLI 协议支持，不等于复制官方桌面/TUI 的全部功能。此模式禁用 Pi 摘要、模型测试等后台推理，避免启动额外的原生任务。
 
@@ -176,7 +178,7 @@ Environment=PI_LOCAL_CLI_AGY_HOME=/root
 - **模型与思考深度**：Pi 中的选择从下一轮官方任务生效，正在执行的一轮保持原设置。思考档位必须由官方 CLI 支持；Pi 的 `off` 表示恢复官方默认，官方默认仍可能进行推理。
 - **用量**：`/lc usage` 分开显示 Pi 预算、官方报告的上下文、Token 用量及配额；未报告的数据会明确标注。官方模式已完成轮次的用量随 Pi 会话元数据保存，Pi 工具桥模式的用量仅保留在进程内存中。
 - **两份记录**：Pi 保存普通聊天记录及原生会话 ID，Codex 保存自己的持久化 Thread；其他 CLI 的持久化、恢复及官方界面可见性取决于各自协议。记录保存在实际运行 Pi/CLI 的机器及各自用户目录中；例如 Pi Web 在服务器运行时，原生记录也在服务器上。
-- **继续聊天**：在原来的 Pi 对话中续聊会使用已保存的原生会话 ID，在支持且状态正常时恢复官方会话。从其他官方入口新增的消息目前不会自动补回 Pi，切换为官方模式也不会自动导入已有的 Pi 聊天历史。
+- **继续聊天与切换模型**：在原来的 Pi 对话中续聊会使用已保存的原生会话 ID，在支持且状态正常时恢复官方会话。从其他官方入口新增的消息不会自动补回 Pi；而在 Pi 内从其他模型/CLI 切入或切回官方模式时，默认会通过 `<handoff_context>` 自动交接未同步的 Pi 文本问答与摘要（不含底层思维链或大段原始工具输出），可用 `/lc handoff off` 关闭。
 
 ## Pi 工具桥模式的设计原则
 

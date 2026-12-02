@@ -422,3 +422,78 @@ test('changed launch identity prevents recovery under a different executable/log
   await assert.rejects(h.open().ask('second', { saved: { ...ready, launchHash: 'different-launch' } }), /executable or login directory changed/);
   assert.equal((await h.rows()).filter(row => row.launch).length, 1);
 });
+
+test('official mode hands off prior Pi turns, syncs only incremental deltas on return, and respects /lc handoff off', async () => {
+  const h = fakePi();
+  h.ctx.sessionManager.getSessionFile = () => '/tmp/pi-chat.jsonl';
+  const received = [];
+  const runner = { busy: () => false, reset() {}, stop() {}, async run(request) {
+    received.push(request);
+    request.onEvent({ type: 'text', text: 'native reply' });
+    return { version: 1, scope: 'fake-session', agent: 'codex', cwd: request.cwd, nativeSessionId: 'thr-1', canResume: true, status: 'ready' };
+  } };
+  const settings = createModeSettings();
+  const mode = installOfficialMode(h.pi, tmpdir(), { runner, modeSettings: settings, createStream: fakeStream });
+  await mode.command('on', h.ctx);
+
+  // Prior Pi turns from another model.
+  h.entries.push(
+    { type: 'message', id: 'u1', message: { role: 'user', content: 'PRIOR_MODEL_TASK' } },
+    { type: 'message', id: 'a1', message: { role: 'assistant', provider: 'anthropic', content: [{ type: 'text', text: 'PRIOR_MODEL_REPLY' }] } },
+  );
+
+  // First official turn gets a full handoff.
+  await h.handlers.get('input')({ text: 'Continue in Codex' }, h.ctx);
+  h.entries.push({ type: 'message', id: 'u2', message: { role: 'user', content: 'Continue in Codex' } });
+  const reply1 = await mode.stream(h.ctx.model, {}, { sessionId: 'fake-session' }).result();
+  h.entries.push({ type: 'message', id: 'a2', message: reply1 });
+  h.handlers.get('agent_end')({}, h.ctx);
+
+  assert.match(received[0].text, /^<handoff_context>/);
+  assert.match(received[0].text, /PRIOR_MODEL_TASK/);
+  assert.match(received[0].text, /PRIOR_MODEL_REPLY/);
+  assert.match(received[0].text, /\/tmp\/pi-chat\.jsonl/);
+  assert.ok(received[0].text.endsWith('</handoff_context>\n\nContinue in Codex'));
+  assert.deepEqual(h.entries.findLast(e => e.customType === officialStateType).data.handoff, { kind: 'full', turns: 1 });
+
+  // Immediate follow-up in the same official CLI sends raw input without handoff.
+  await h.handlers.get('input')({ text: 'Follow up directly' }, h.ctx);
+  h.entries.push({ type: 'message', id: 'u3', message: { role: 'user', content: 'Follow up directly' } });
+  const reply2 = await mode.stream(h.ctx.model, {}, { sessionId: 'fake-session' }).result();
+  h.entries.push({ type: 'message', id: 'a3', message: reply2 });
+  h.handlers.get('agent_end')({}, h.ctx);
+
+  assert.equal(received[1].text, 'Follow up directly');
+  assert.equal(h.entries.findLast(e => e.customType === officialStateType).data.handoff, undefined);
+
+  // Switch away to another model for one turn, then return to Codex: only delta is sent.
+  h.entries.push(
+    { type: 'message', id: 'u4', message: { role: 'user', content: 'SIDE_TRIP_QUESTION' } },
+    { type: 'message', id: 'a4', message: { role: 'assistant', provider: 'anthropic', content: [{ type: 'text', text: 'SIDE_TRIP_ANSWER' }] } },
+  );
+  await h.handlers.get('input')({ text: 'Resume Codex' }, h.ctx);
+  h.entries.push({ type: 'message', id: 'u5', message: { role: 'user', content: 'Resume Codex' } });
+  const reply3 = await mode.stream(h.ctx.model, {}, { sessionId: 'fake-session' }).result();
+  h.entries.push({ type: 'message', id: 'a5', message: reply3 });
+  h.handlers.get('agent_end')({}, h.ctx);
+
+  assert.match(received[2].text, /Incremental Pi conversation handoff/);
+  assert.match(received[2].text, /SIDE_TRIP_QUESTION/);
+  assert.match(received[2].text, /SIDE_TRIP_ANSWER/);
+  assert.doesNotMatch(received[2].text, /PRIOR_MODEL_TASK|Follow up directly/);
+  assert.deepEqual(h.entries.findLast(e => e.customType === officialStateType).data.handoff, { kind: 'delta', turns: 1 });
+
+  // Disabling handoff stops automatic context injection.
+  await mode.command('handoff off', h.ctx);
+  h.entries.push(
+    { type: 'message', id: 'u6', message: { role: 'user', content: 'SHOULD_NOT_SYNC' } },
+    { type: 'message', id: 'a6', message: { role: 'assistant', provider: 'anthropic', content: [{ type: 'text', text: 'HIDDEN' }] } },
+  );
+  await h.handlers.get('input')({ text: 'Raw when disabled' }, h.ctx);
+  await mode.stream(h.ctx.model, {}, { sessionId: 'fake-session' }).result();
+  h.handlers.get('agent_end')({}, h.ctx);
+
+  assert.equal(received[3].text, 'Raw when disabled');
+  await mode.command('handoff on', h.ctx);
+  assert.equal(settings.getHandoff(), true);
+});

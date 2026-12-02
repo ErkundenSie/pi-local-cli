@@ -48,4 +48,21 @@ test('invalid or broken settings are reported instead of silently changing execu
   assert.throws(() => settings.get(), /Invalid Local CLI global mode settings/);
   await writeFile(file, JSON.stringify({ version: 1, mode: 'typo' }));
   assert.throws(() => settings.get(), /Invalid Local CLI global mode settings/);
+  await writeFile(file, JSON.stringify({ version: 1, handoff: 'yes' }));
+  assert.throws(() => settings.getHandoff(), /Invalid Local CLI global mode settings/);
+});
+
+test('handoff setting persists alongside global mode without breaking existing mode files', async t => {
+  const file = await settingsFile(t);
+  const first = createModeSettings(file);
+  assert.equal(first.getHandoff(), undefined);
+  first.setHandoff(false);
+  assert.equal(createModeSettings(file).getHandoff(), false);
+  assert.equal(createModeSettings(file).get(), undefined);
+  first.set('official');
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { version: 1, mode: 'official', handoff: false });
+  first.setHandoff(true);
+  assert.equal(createModeSettings(file).get(), 'official');
+  assert.equal(createModeSettings(file).getHandoff(), true);
+  assert.throws(() => first.setHandoff('on'), /Invalid Local CLI handoff/);
 });

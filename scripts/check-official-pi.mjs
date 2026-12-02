@@ -122,7 +122,36 @@ try {
   assert.deepEqual(requests.filter(row => row.method === 'turn/start').map(row => row.params.input[0].text), [
     'write-file', '/skill:pi-only raw request', 'new input after Pi restart', '/plugin list', 'wait', 'new task after explicit reset',
   ]);
-  console.log('Pi SDK integration passed: cross-session global on/off, session overrides, native tools, raw input, Pi JSONL history, thread recovery, standard abort and explicit reset; no Pi tool execution.');
+  // Verify real Pi SDK SessionManager handoff: prior non-official messages are
+  // handed off once on entry, while Pi JSONL keeps only the raw user message,
+  // and subsequent official turns send raw input until new non-official turns arrive.
+  const handoffManager = sdk.SessionManager.create(cwd, join(root, 'handoff-sessions'));
+  handoffManager.appendMessage({ role: 'user', content: [{ type: 'text', text: 'PRIOR_PI_USER_REQUEST' }], timestamp: Date.now() });
+  handoffManager.appendMessage({
+    role: 'assistant', api: 'openai-completions', provider: 'other', model: 'other-model',
+    content: [{ type: 'text', text: 'PRIOR_PI_ASSISTANT_REPLY' }], stopReason: 'stop', timestamp: Date.now(),
+    usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  });
+  const handoffSession = await open(handoffManager);
+  await handoffSession.prompt('continue in official');
+  await handoffSession.prompt('second official turn');
+  handoffManager.appendMessage({ role: 'user', content: [{ type: 'text', text: 'INTERLEAVED_OTHER_MODEL' }], timestamp: Date.now() });
+  handoffManager.appendMessage({
+    role: 'assistant', api: 'openai-completions', provider: 'other', model: 'other-model',
+    content: [{ type: 'text', text: 'INTERLEAVED_REPLY' }], stopReason: 'stop', timestamp: Date.now(),
+    usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+  });
+  await handoffSession.prompt('back to official');
+  const allTurns = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse).filter(row => row.method === 'turn/start').map(row => row.params.input[0].text);
+  const [firstHandoff, secondDirect, thirdDelta] = allTurns.slice(-3);
+  assert.match(firstHandoff, /^<handoff_context>[\s\S]*PRIOR_PI_USER_REQUEST[\s\S]*PRIOR_PI_ASSISTANT_REPLY[\s\S]*<\/handoff_context>\n\ncontinue in official$/);
+  assert.equal(secondDirect, 'second official turn');
+  assert.match(thirdDelta, /^<handoff_context>[\s\S]*Incremental Pi conversation handoff[\s\S]*INTERLEAVED_OTHER_MODEL[\s\S]*INTERLEAVED_REPLY[\s\S]*<\/handoff_context>\n\nback to official$/);
+  assert.doesNotMatch(thirdDelta, /PRIOR_PI_USER_REQUEST|second official turn/);
+  const handoffEntries = (await readFile(handoffManager.getSessionFile(), 'utf8')).trim().split('\n').map(JSON.parse);
+  const handoffUserTexts = handoffEntries.filter(e => e.type === 'message' && e.message.role === 'user').map(e => JSON.stringify(e.message.content));
+  assert.ok(handoffUserTexts.every(t => !t.includes('<handoff_context>')));
+  console.log('Pi SDK integration passed: cross-session global on/off, session overrides, context handoff, native tools, raw input, Pi JSONL history, thread recovery, standard abort and explicit reset; no Pi tool execution.');
 } finally {
   for (const session of sessions) {
     try { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); } catch { /* May already be disposed. */ }

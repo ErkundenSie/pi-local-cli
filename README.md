@@ -92,6 +92,7 @@ Model discovery runs through the same protocol Pi uses for chat, so no extra log
 | `/lc session on` or `/lc session off` | Override the mode for this chat only |
 | `/lc session` | Open this chat's mode menu, including the option to follow the global mode |
 | `/lc session default` | Make this chat follow the global mode again |
+| `/lc handoff` or `/lc handoff on\|off` | Toggle automatic Pi context handoff into official mode (on by default) |
 | `/lc help` | Short commands and help; `/lc` is a full alias of `/local-cli` |
 | `/local-cli mode official\|pi` | Switch the global mode, equivalent to `/lc on\|off` |
 | `/local-cli stop` | Cancel the native turn (the normal stop signal also works) |
@@ -130,6 +131,7 @@ Claude Code itself must be a native executable; only the ACP adapter may be an n
 |---|---|
 | `PI_LOCAL_CLI_CONFIG` | Absolute path to an alternative executable config |
 | `PI_LOCAL_CLI_MODE=official` | Default to official mode when no global choice is saved; a choice saved by `/lc off` takes precedence |
+| `PI_LOCAL_CLI_HANDOFF=0` | Disable automatic official-mode context handoff when no global choice is saved; `/lc handoff on` takes precedence |
 | `PI_LOCAL_CLI_AGY_HOME` | Existing absolute home directory for Antigravity only; defaults to Pi's home |
 | `PI_LOCAL_CLI_AGY_RESUME=0` | Disable Antigravity disk checkpoints in the Pi tool gateway only; does not control official-mode native recovery |
 
@@ -160,12 +162,12 @@ Select a **Local CLI** model, then run:
 
 Use `/lc off` to turn it off globally, or `/lc on` to enable it globally. The long forms `/local-cli mode official|pi` and `/local-cli official on|off` are global too. Use `/lc session on|off` for a chat-specific exception and `/lc session default` to follow the global mode again.
 
-The global choice is stored in `<agentDir>/local-cli/mode.json` (usually `~/.pi/agent/local-cli/mode.json`) and shared across projects, sessions and processes using the same Pi agent directory, including after a restart. Precedence: explicit session override > persisted global choice > startup flag or `PI_LOCAL_CLI_MODE=official` > Pi mode. After the first global selection, old on/off entries in chat history no longer pin that chat individually. Earlier Pi history is still not imported into the native context.
+The global choice is stored in `<agentDir>/local-cli/mode.json` (usually `~/.pi/agent/local-cli/mode.json`) and shared across projects, sessions and processes using the same Pi agent directory, including after a restart. Precedence: explicit session override > persisted global choice > startup flag or `PI_LOCAL_CLI_MODE=official` > Pi mode. After the first global selection, old on/off entries in chat history no longer pin that chat individually.
 
 - **Native execution:** the official executable runs in the real project directory with its own configuration. The plugin does not disable its tools, MCP, skills, plugins or hooks, inject a Pi MCP bridge, or override its sandbox/approval policy. It bypasses the Chat Completions adapter.
-- **Pi is the display and transcript:** only new raw user input/images go to App Server/ACP. Pi's expanded skills, system prompt, tool schemas/results and transcript are not forwarded. Native text and thinking use Pi message events, producing normal user/assistant JSONL records. Native tool progress, usage and session IDs are kept as metadata. Pi tools are inactive for this selection and restored when you switch back or choose another provider.
+- **Pi is the display and transcript:** Pi's expanded skills, system prompt, tool schemas and raw tool outputs are never forwarded. Continuous turns in the same official CLI send only new raw user input/images to App Server/ACP. When switching from another model/CLI into or back to official mode with unseen Pi history (and `/lc handoff` enabled), the extension prepends a bounded `<handoff_context>` summary/recent-turns block to that turn while Pi still records only the original user message. Native text and thinking use Pi message events, producing normal user/assistant JSONL records. Native tool progress, usage and session IDs are kept as metadata. Pi tools are inactive for this selection and restored when you switch back or choose another provider.
 - **Native interaction:** approval requests, questions and MCP forms are shown to the user, never automatically accepted. Without an interactive UI, consent is declined. MCP URL steps are completed by the user in their browser.
-- **Native history:** follow-ups reuse the official session. Codex resumes its persisted thread; ACP uses `session/resume` or `session/load` only when advertised. Unsupported/refused recovery, a changed executable/login directory or an uncertain interrupted turn does not replay a task. Inspect official history and use `/local-cli new` to start fresh. Existing Pi history is not imported. Forking or rewinding Pi starts a separate native session; model changes within one CLI use native model selection.
+- **Native history & context handoff:** follow-ups in the same CLI reuse the official session without repeating history. Codex resumes its persisted thread; ACP uses `session/resume` or `session/load` only when advertised. Switching from another provider or Pi mode into official mode, switching to a different official CLI, or rewinding/forking in Pi (`/tree`) automatically hands off the active Pi branch context (reusing Pi compaction summaries, recent turns, and read-only session path). Returning to the same official CLI after chatting in another model sends only an incremental delta of unseen turns. Unsupported/refused recovery, a changed executable/login directory or an uncertain interrupted turn does not replay a task. `/local-cli new` explicitly starts a clean fresh native session without pre-reset history. Disable automatic handoff with `/lc handoff off` or `PI_LOCAL_CLI_HANDOFF=0`. Model changes within one CLI use native model selection.
 
 Use `/local-cli status` for the native session and `/local-cli usage` for native-reported usage. Pi reserves some slash commands before this plugin sees input; `/local-cli send <raw input>` bypasses Pi command/skill/template expansion. Native command support depends on the CLI's protocol; this is not every feature of its desktop/TUI. Pi summary/model-test/background inference is disabled in this mode so it cannot start extra native tasks.
 
@@ -177,7 +179,7 @@ Other Pi extensions can remain loaded for the host UI; their task tools and inje
 - **Model and thinking:** Pi selections apply to the next native turn; the current turn keeps its settings. Thinking levels must be supported by the native CLI. Pi's `off` restores the native default, which may still use reasoning.
 - **Usage:** `/lc usage` separately labels Pi's budget, native-reported context, token usage and quota, including missing reports. Completed official turns save their reported usage with Pi session metadata; Pi tool-gateway usage stays in process memory.
 - **Two records:** Pi saves chat messages and the native session ID; Codex saves its own persistent Thread. Other CLIs' persistence, recovery and visibility in their own UI depend on their protocols. Records live on the machine running Pi/the CLI, in their respective user directories; when Pi Web runs on a server, native records are on that server too.
-- **Continuing:** the original Pi chat uses its saved native session ID for recovery when supported and in a valid state. Messages added through another native client are not automatically copied back into Pi, and switching to official mode does not import existing Pi history.
+- **Continuing & model switches:** the original Pi chat uses its saved native session ID for recovery when supported and in a valid state. Messages added through another native client are not automatically copied back into Pi. Inside Pi, switching from another model/CLI into or back to official mode automatically hands off unseen Pi conversation turns and compaction summaries via `<handoff_context>` (without forwarding raw tool dumps or internal thinking); disable this with `/lc handoff off`.
 
 ## Design of the Pi tool gateway
 
