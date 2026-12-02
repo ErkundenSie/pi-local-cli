@@ -60,7 +60,7 @@ pi install .
 pi -e /absolute/path/to/pi-local-cli/index.mjs
 ```
 
-然后运行 `/local-cli` 查看检测结果，用 `/model` 选择 `local-cli/*` 模型。
+运行 `/local-cli doctor` 查看检测结果，用 `/model` 选择 `local-cli/*` 模型。输入 `/lc` 或 `/local-cli` 会弹出模式选择菜单；输入命令参数时也有补全提示。
 
 ### 在 Pi Web 中使用
 
@@ -81,7 +81,10 @@ local-cli/<agent>-default          由 CLI 决定使用哪个模型
 
 | 命令 | 作用 |
 |---|---|
-| `/local-cli` | 查看检测到的可执行文件 |
+| `/lc` 或 `/local-cli` | 打开模式选择菜单，显示当前模式；无交互界面时显示帮助 |
+| `/lc on` | 官方模式：使用官方工具、MCP、技能和插件 |
+| `/lc off` | Pi 模式：使用 Pi 工具 |
+| `/lc help` | 查看短命令及帮助；`/lc` 是 `/local-cli` 的完整别名 |
 | `/local-cli mode official\|pi` | 为当前 Pi 会话切换执行模式 |
 | `/local-cli stop` | 停止原生任务，也支持正常停止信号 |
 | `/local-cli new` | 下次输入开启新的原生会话，保留 Pi 历史 |

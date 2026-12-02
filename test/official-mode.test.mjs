@@ -151,6 +151,50 @@ function fakePi() {
   return { pi, ctx, handlers, entries, messages, notices };
 }
 
+test('the bare command opens a native mode menu; selections and short aliases share the saved mode', async () => {
+  const h = fakePi();
+  let choose = 0;
+  h.ctx.ui.select = async (title, options) => {
+    assert.match(title, /Current: (Pi|Official)/);
+    assert.match(options[0], /官方工具/);
+    return options[choose];
+  };
+  const mode = installOfficialMode(h.pi, tmpdir(), { runner: { busy: () => false, reset() {}, stop() {} } });
+  assert.equal(await mode.command('', h.ctx), true);
+  assert.equal(mode.enabled(h.ctx), true);
+  choose = 1;
+  await mode.command('mode', h.ctx);
+  assert.equal(mode.enabled(h.ctx), false);
+  await mode.command('on', h.ctx);
+  assert.equal(mode.enabled(h.ctx), true);
+  await mode.command('off', h.ctx);
+  assert.equal(mode.enabled(h.ctx), false);
+});
+
+test('cancelling the menu and selecting the current mode preserve the native session', async () => {
+  const h = fakePi();
+  let resets = 0;
+  const mode = installOfficialMode(h.pi, tmpdir(), { runner: { busy: () => false, reset() { resets++; }, stop() {} } });
+  h.ctx.ui.select = async () => undefined;
+  await mode.command('', h.ctx);
+  assert.equal(h.entries.length, 0);
+  h.ctx.ui.select = async (_title, options) => options[1];
+  await mode.command('', h.ctx);
+  assert.equal(resets, 0);
+  assert.equal(h.entries.length, 0);
+});
+
+test('help and non-interactive commands show shortcuts without changing modes or starting a task', async () => {
+  const h = fakePi();
+  h.ctx.hasUI = false;
+  const mode = installOfficialMode(h.pi, tmpdir(), { runner: { busy: () => false, reset() { throw new Error('Unexpected reset'); }, stop() {} } });
+  await mode.command('', h.ctx);
+  await mode.command('help', h.ctx);
+  assert.equal(h.entries.length, 0);
+  assert.equal(h.notices.length, 2);
+  assert.ok(h.notices.every(([message]) => /\/lc on/.test(message) && /\/lc off/.test(message)));
+});
+
 test('Codex thinking high → off explicitly restores the native default, including after resume and model switches', async t => {
   const h = await harness(t, 'codex');
   let client = h.open();

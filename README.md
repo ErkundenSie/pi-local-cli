@@ -61,7 +61,7 @@ Try it for one session without installing:
 pi -e /absolute/path/to/pi-local-cli/index.mjs
 ```
 
-Then run `/local-cli` to see what was detected, and `/model` to pick a `local-cli/*` entry.
+Run `/local-cli doctor` to see what was detected, and `/model` to pick a `local-cli/*` entry. `/lc` or `/local-cli` opens the mode chooser; command arguments also have completion hints.
 
 ### In Pi Web
 
@@ -82,7 +82,10 @@ Model discovery runs through the same protocol Pi uses for chat, so no extra log
 
 | Command | Purpose |
 |---|---|
-| `/local-cli` | Detected executables |
+| `/lc` or `/local-cli` | Choose a mode and see the current mode; print help without an interactive UI |
+| `/lc on` | Official mode: native tools, MCP, skills and plugins |
+| `/lc off` | Pi mode: Pi tools |
+| `/lc help` | Short commands and help; `/lc` is a full alias of `/local-cli` |
 | `/local-cli mode official\|pi` | Switch execution modes for this Pi session |
 | `/local-cli stop` | Cancel the native turn (the normal stop signal also works) |
 | `/local-cli new` | Start a fresh native session on the next input; keep Pi history |

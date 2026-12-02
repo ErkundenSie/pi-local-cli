@@ -5,6 +5,7 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/compat';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { createBridgeServer } from './lib/bridge-server.mjs';
 import { installOfficialMode } from './lib/official-mode.mjs';
+import { commandDescription, localCliCompletions, localCliHelp } from './lib/command-help.mjs';
 import { agyHomeDiagnostic } from './lib/agy-home.mjs';
 import { catalogModels, restoreCatalog } from './lib/catalog.mjs';
 import { codexContextWindows } from './lib/codex-metadata.mjs';
@@ -131,8 +132,9 @@ export default function (pi) {
     },
   });
 
-  pi.registerCommand('local-cli', {
-    description: 'Local CLI: mode official|pi, stop, new, send, status, doctor [probe], or usage',
+  const localCliCommand = {
+    description: commandDescription,
+    getArgumentCompletions: localCliCompletions,
     async handler(args, ctx) {
       const action = args.trim();
       try { if (await official.command(action, ctx)) return; }
@@ -156,7 +158,7 @@ export default function (pi) {
         return;
       }
       if (action && action !== 'doctor' && action !== 'doctor probe') {
-        ctx.ui.notify('Usage: /local-cli [mode official|pi | official on|off | stop | new | send <prompt> | status | doctor [probe] | usage]', 'warning');
+        ctx.ui.notify(localCliHelp(official.enabled(ctx)), 'warning');
         return;
       }
       const probe = action === 'doctor probe';
@@ -186,7 +188,9 @@ export default function (pi) {
       }));
       ctx.ui.notify(lines.join('\n'), 'info');
     },
-  });
+  };
+  pi.registerCommand('local-cli', localCliCommand);
+  pi.registerCommand('lc', localCliCommand);
 
   pi.on('session_start', (_event, ctx) => { sessionContext = ctx; });
   pi.on('session_shutdown', async () => {
