@@ -14,6 +14,8 @@ test('argument completion offers executable short commands and nested legacy arg
   assert.deepEqual(localCliCompletions('of').map(row => row.value), ['off']);
   assert.deepEqual(localCliCompletions('mode o').map(row => row.value), ['mode official']);
   assert.deepEqual(localCliCompletions('doctor p').map(row => row.value), ['doctor probe']);
+  assert.deepEqual(localCliCompletions('session o').map(row => row.value), ['session on', 'session off']);
+  assert.deepEqual(localCliCompletions('session d').map(row => row.value), ['session default']);
   assert.equal(localCliCompletions('unknown'), null);
   assert.equal(localCliCompletions('send /plugin'), null);
 });

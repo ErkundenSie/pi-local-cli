@@ -5,7 +5,8 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/compat';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { createBridgeServer } from './lib/bridge-server.mjs';
 import { installOfficialMode } from './lib/official-mode.mjs';
-import { commandDescription, localCliCompletions, localCliHelp } from './lib/command-help.mjs';
+import { commandDescription, localCliCompletions } from './lib/command-help.mjs';
+import { createModeSettings } from './lib/mode-settings.mjs';
 import { agyHomeDiagnostic } from './lib/agy-home.mjs';
 import { catalogModels, restoreCatalog } from './lib/catalog.mjs';
 import { codexContextWindows } from './lib/codex-metadata.mjs';
@@ -52,7 +53,8 @@ function toPiModels(rows) {
 }
 
 export default function (pi) {
-  const official = installOfficialMode(pi, root, { createStream: createAssistantMessageEventStream });
+  const official = installOfficialMode(pi, root, { createStream: createAssistantMessageEventStream,
+    modeSettings: createModeSettings(join(getAgentDir(), 'local-cli', 'mode.json')) });
   const mcp = createBridgeServer();
   let sessionContext;
   const backend = createBackend(root, {
@@ -158,7 +160,7 @@ export default function (pi) {
         return;
       }
       if (action && action !== 'doctor' && action !== 'doctor probe') {
-        ctx.ui.notify(localCliHelp(official.enabled(ctx)), 'warning');
+        ctx.ui.notify(official.help(ctx), 'warning');
         return;
       }
       const probe = action === 'doctor probe';

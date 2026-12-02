@@ -82,10 +82,12 @@ local-cli/<agent>-default          由 CLI 决定使用哪个模型
 | 命令 | 作用 |
 |---|---|
 | `/lc` 或 `/local-cli` | 打开模式选择菜单，显示当前模式；无交互界面时显示帮助 |
-| `/lc on` | 官方模式：使用官方工具、MCP、技能和插件 |
-| `/lc off` | Pi 模式：使用 Pi 工具 |
+| `/lc on` | 全局官方模式：使用官方工具、MCP、技能和插件 |
+| `/lc off` | 全局 Pi 模式：使用 Pi 工具 |
+| `/lc session on` 或 `/lc session off` | 仅为当前对话选择官方或 Pi 模式 |
+| `/lc session default` | 当前对话恢复跟随全局 |
 | `/lc help` | 查看短命令及帮助；`/lc` 是 `/local-cli` 的完整别名 |
-| `/local-cli mode official\|pi` | 为当前 Pi 会话切换执行模式 |
+| `/local-cli mode official\|pi` | 全局切换执行模式，等同于 `/lc on\|off` |
 | `/local-cli stop` | 停止原生任务，也支持正常停止信号 |
 | `/local-cli new` | 下次输入开启新的原生会话，保留 Pi 历史 |
 | `/local-cli send <输入>` | 提交原文，绕过 Pi 命令、技能和模板展开 |
@@ -98,7 +100,7 @@ local-cli/<agent>-default          由 CLI 决定使用哪个模型
 
 官方模式下，模型和思考深度仍可在 Pi 中选择，从下一轮原生任务生效。具体思考档位须由官方 CLI 支持；Pi 的 `off` 表示恢复官方默认，并不保证关闭模型本身的推理。设置中的上下文窗口只调整 Pi 的统计预算，不会扩大官方模型的实际上限；`/local-cli usage` 会分开显示官方返回的上下文、用量和额度，缺失数据会标明未报告。
 
-在 Pi Web 聊天中也可以使用 `/local-cli mode official` 和 `/local-cli mode pi` 切换当前会话的模式。须先选择 Local CLI 模型，任务执行中不能切换。
+在 Pi Web 聊天中使用 `/lc on`、`/lc off` 切换全局模式；`/lc session on|off` 只影响当前对话，`/lc session default` 清除单独设置。模式只影响 Local CLI 模型。全局变化会同步到已打开的对话；正在执行的任务在本轮结束后切换。
 
 默认可执行文件从 `PATH`、常见安装目录以及 Windows 上的 Codex Desktop 包中查找。需要固定路径时，把 `.local-agents.example.json` 复制为 `index.mjs` 同目录下的 `.local-agents.json`：
 
@@ -150,7 +152,9 @@ Environment=PI_LOCAL_CLI_AGY_HOME=/root
 /local-cli mode official
 ```
 
-用 `/local-cli mode pi` 关闭。也支持 `/local-cli official on`、`/local-cli official off`。选择随 Pi 会话保存。想让新会话默认开启，可以给 Pi 加启动参数 `--local-cli-official`，或在 Pi Web 服务环境中设置 `PI_LOCAL_CLI_MODE=official` 后重启。
+用 `/lc off` 全局关闭，或 `/lc on` 全局开启。长命令 `/local-cli mode official|pi` 和 `/local-cli official on|off` 也作用于全局。仅当前对话需要例外时，用 `/lc session on|off`；用 `/lc session default` 恢复跟随全局。
+
+全局选择保存在 `<agentDir>/local-cli/mode.json`，通常是 `~/.pi/agent/local-cli/mode.json`，同一 Pi 用户目录下的所有项目、会话和进程共用，重启后保留。优先级是：显式的 `session` 设置 > 保存的全局选择 > 启动参数或 `PI_LOCAL_CLI_MODE=official` > Pi 默认模式。首次全局切换后，旧版 `/lc on|off` 留在聊天里的模式记录不再单独固定该对话；已有 Pi 聊天历史仍不会自动导入官方上下文。
 
 - **原生执行**：官方程序在真实项目目录运行，沿用自己的配置。插件不关闭它的工具、MCP、技能、插件或 hooks，不注入 Pi MCP 工具桥，也不强改沙箱和审批策略。不经过 Chat Completions 适配器。
 - **Pi 负责界面和记录**：只把新输入的原文和图片送到官方 App Server/ACP，不转发 Pi 展开的技能、系统提示、工具定义/结果和历史转录。原生文本和思考通过 Pi 消息事件显示，保存为普通用户/助手 JSONL 消息。原生工具进度、用量和会话 ID 作为元数据保留。此时 Pi 工具暂停参与，退出模式或切换其他 Provider 后恢复。

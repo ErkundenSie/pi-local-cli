@@ -55,6 +55,21 @@ try {
   const events = [];
   first.subscribe(event => events.push(event));
   await first.prompt('/lc on');
+  const peerManager = sdk.SessionManager.create(cwd, join(root, 'peer-sessions'));
+  const peer = await open(peerManager);
+  assert.deepEqual(peer.getActiveToolNames(), []); // A new chat follows persisted global on.
+  await peer.prompt('/lc session off');
+  assert.ok(peer.getActiveToolNames().includes('pi_must_not_run'));
+  assert.deepEqual(first.getActiveToolNames(), []);
+  await peer.prompt('/lc off');
+  for (let attempt = 0; attempt < 100 && !first.getActiveToolNames().includes('pi_must_not_run'); attempt++) await delay(20);
+  assert.ok(first.getActiveToolNames().includes('pi_must_not_run'));
+  await peer.prompt('/lc on');
+  for (let attempt = 0; attempt < 100 && first.getActiveToolNames().length; attempt++) await delay(20);
+  assert.deepEqual(first.getActiveToolNames(), []);
+  assert.ok(peer.getActiveToolNames().includes('pi_must_not_run')); // Explicit session off stays local.
+  await peer.prompt('/lc session default');
+  assert.deepEqual(peer.getActiveToolNames(), []);
   first.setThinkingLevel('high');
   await first.prompt('write-file');
   first.setThinkingLevel('off');
@@ -63,7 +78,10 @@ try {
   assert.deepEqual(thinkingTurns.map(row => row.params.effort), ['high', 'low']);
   await first.prompt('/lc help');
   await first.prompt('/lc off');
-  assert.equal(manager.getBranch().findLast(entry => entry.type === 'custom' && entry.customType === 'pi-local-cli:mode').data.mode, 'pi');
+  assert.equal(JSON.parse(await readFile(join(agentDir, 'local-cli', 'mode.json'), 'utf8')).mode, 'pi');
+  await first.prompt('/lc session on');
+  assert.equal(manager.getBranch().findLast(entry => entry.type === 'custom' && entry.customType === 'pi-local-cli:mode').data.scope, 'session');
+  await first.prompt('/lc session default');
   await first.prompt('/local-cli mode official');
   assert.match(await readFile(join(cwd, 'native-tool-proof.txt'), 'utf8'), /native agent/);
   assert.equal(events.some(e => e.type === 'tool_execution_start'), false);
@@ -89,9 +107,14 @@ try {
     if ((await readFile(log, 'utf8')).includes('"text":"wait"')) break;
     await delay(20);
   }
+  await peer.prompt('/lc off');
+  await delay(650);
+  assert.deepEqual(resumed.getActiveToolNames(), []); // The native turn keeps its engine until it ends.
   await resumed.abort();
   await waiting;
   assert.ok(resumed.messages.some(m => m.role === 'assistant' && m.stopReason === 'aborted'));
+  assert.ok(resumed.getActiveToolNames().includes('pi_must_not_run'));
+  await peer.prompt('/lc on');
   await resumed.prompt('/local-cli new');
   await resumed.prompt('new task after explicit reset');
   const requests = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
@@ -99,7 +122,7 @@ try {
   assert.deepEqual(requests.filter(row => row.method === 'turn/start').map(row => row.params.input[0].text), [
     'write-file', '/skill:pi-only raw request', 'new input after Pi restart', '/plugin list', 'wait', 'new task after explicit reset',
   ]);
-  console.log('Pi SDK integration passed: native tools, raw input instead of Pi skill contents, ordinary Pi JSONL history, thread recovery, standard abort and explicit reset; no Pi tool execution.');
+  console.log('Pi SDK integration passed: cross-session global on/off, session overrides, native tools, raw input, Pi JSONL history, thread recovery, standard abort and explicit reset; no Pi tool execution.');
 } finally {
   for (const session of sessions) {
     try { await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' }); } catch { /* May already be disposed. */ }

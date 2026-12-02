@@ -83,10 +83,12 @@ Model discovery runs through the same protocol Pi uses for chat, so no extra log
 | Command | Purpose |
 |---|---|
 | `/lc` or `/local-cli` | Choose a mode and see the current mode; print help without an interactive UI |
-| `/lc on` | Official mode: native tools, MCP, skills and plugins |
-| `/lc off` | Pi mode: Pi tools |
+| `/lc on` | Global Official mode: native tools, MCP, skills and plugins |
+| `/lc off` | Global Pi mode: Pi tools |
+| `/lc session on` or `/lc session off` | Override the mode for this chat only |
+| `/lc session default` | Make this chat follow the global mode again |
 | `/lc help` | Short commands and help; `/lc` is a full alias of `/local-cli` |
-| `/local-cli mode official\|pi` | Switch execution modes for this Pi session |
+| `/local-cli mode official\|pi` | Switch the global mode, equivalent to `/lc on\|off` |
 | `/local-cli stop` | Cancel the native turn (the normal stop signal also works) |
 | `/local-cli new` | Start a fresh native session on the next input; keep Pi history |
 | `/local-cli send <input>` | Send raw input without Pi command/skill/template expansion |
@@ -99,7 +101,7 @@ Model discovery runs through the same protocol Pi uses for chat, so no extra log
 
 Model and thinking picks remain available in official mode and apply to the next native turn. Reasoning levels must be supported by the official CLI; Pi's `off` restores the native default, which may still use reasoning. Context-window overrides change Pi's display budget, not the model's actual limit. `/local-cli usage` separately labels native context, token usage and quota, including reports that are unavailable.
 
-Pi Web chats can use `/local-cli mode official` and `/local-cli mode pi` to switch the current session. Select a Local CLI model first and finish or stop the current task before switching.
+Pi Web chats can use `/lc on` and `/lc off` to change the global mode. `/lc session on|off` overrides only the current chat; `/lc session default` clears that override. Modes apply only to Local CLI models. Global changes synchronize across open chats; a running task switches only after its current turn finishes.
 
 Executables are resolved from `PATH`, common install locations, and the Codex Desktop bundle on Windows. To pin a path, copy `.local-agents.example.json` to `.local-agents.json` next to `index.mjs`:
 
@@ -151,7 +153,9 @@ Select a **Local CLI** model, then run:
 /local-cli mode official
 ```
 
-Turn it off with `/local-cli mode pi`. Aliases: `/local-cli official on` and `/local-cli official off`. The choice is saved with the Pi conversation. To default new sessions to official mode, use the `--local-cli-official` flag or set `PI_LOCAL_CLI_MODE=official` in Pi Web's service environment and restart it.
+Use `/lc off` to turn it off globally, or `/lc on` to enable it globally. The long forms `/local-cli mode official|pi` and `/local-cli official on|off` are global too. Use `/lc session on|off` for a chat-specific exception and `/lc session default` to follow the global mode again.
+
+The global choice is stored in `<agentDir>/local-cli/mode.json` (usually `~/.pi/agent/local-cli/mode.json`) and shared across projects, sessions and processes using the same Pi agent directory, including after a restart. Precedence: explicit session override > persisted global choice > startup flag or `PI_LOCAL_CLI_MODE=official` > Pi mode. After the first global selection, old on/off entries in chat history no longer pin that chat individually. Earlier Pi history is still not imported into the native context.
 
 - **Native execution:** the official executable runs in the real project directory with its own configuration. The plugin does not disable its tools, MCP, skills, plugins or hooks, inject a Pi MCP bridge, or override its sandbox/approval policy. It bypasses the Chat Completions adapter.
 - **Pi is the display and transcript:** only new raw user input/images go to App Server/ACP. Pi's expanded skills, system prompt, tool schemas/results and transcript are not forwarded. Native text and thinking use Pi message events, producing normal user/assistant JSONL records. Native tool progress, usage and session IDs are kept as metadata. Pi tools are inactive for this selection and restored when you switch back or choose another provider.

@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { createOfficialRunner, officialStateType } from '../lib/official-runner.mjs';
 import { installOfficialMode } from '../lib/official-mode.mjs';
+import { createModeSettings } from '../lib/mode-settings.mjs';
 import { officialInteraction } from '../lib/official-interaction.mjs';
 import { launchAgent } from '../lib/launch.mjs';
 
@@ -151,6 +152,89 @@ function fakePi() {
   return { pi, ctx, handlers, entries, messages, notices };
 }
 
+test('on/off change all following sessions while explicit session commands remain local', async () => {
+  const settings = createModeSettings();
+  const open = () => {
+    const h = fakePi();
+    const mode = installOfficialMode(h.pi, tmpdir(), { modeSettings: settings, runner: { busy: () => false, reset() {}, stop() {} } });
+    h.handlers.get('session_start')({}, h.ctx);
+    return { ...h, mode };
+  };
+  const a = open(), b = open();
+  a.entries.push({ type: 'custom', customType: 'pi-local-cli:mode', data: { mode: 'official' } });
+  b.entries.push({ type: 'custom', customType: 'pi-local-cli:mode', data: { mode: 'pi' } });
+  await a.mode.command('on', a.ctx);
+  assert.equal(a.mode.enabled(a.ctx), true);
+  assert.equal(b.mode.enabled(b.ctx), true); // Old on/off entries no longer pin a chat.
+  assert.equal(a.entries.length, 1); // Global commands do not add session overrides.
+  assert.deepEqual(b.pi.getActiveTools(), []);
+  const fresh = open();
+  assert.equal(fresh.mode.enabled(fresh.ctx), true);
+  await b.mode.command('session off', b.ctx);
+  assert.equal(b.mode.enabled(b.ctx), false);
+  assert.equal(a.mode.enabled(a.ctx), true);
+  assert.equal(b.entries.at(-1).data.scope, 'session');
+  await a.mode.command('off', a.ctx);
+  assert.equal(a.mode.enabled(a.ctx), false);
+  assert.equal(fresh.mode.enabled(fresh.ctx), false);
+  assert.deepEqual(fresh.pi.getActiveTools(), ['pi-tool']);
+  await b.mode.command('session on', b.ctx);
+  assert.equal(b.mode.enabled(b.ctx), true);
+  await b.mode.command('session default', b.ctx);
+  assert.equal(b.mode.enabled(b.ctx), false);
+  await a.mode.command('on', a.ctx);
+  assert.equal(b.mode.enabled(b.ctx), true);
+  for (const h of [a, b, fresh]) h.handlers.get('session_shutdown')();
+});
+
+test('a global change waits for another session to finish its current Pi or native turn', async () => {
+  const settings = createModeSettings();
+  settings.set('pi');
+  const a = fakePi(), b = fakePi();
+  const runner = () => ({ busy: () => false, reset() {}, stop() {} });
+  const control = installOfficialMode(a.pi, tmpdir(), { modeSettings: settings, runner: runner() });
+  const other = installOfficialMode(b.pi, tmpdir(), { modeSettings: settings, runner: runner() });
+  b.handlers.get('session_start')({}, b.ctx);
+  b.handlers.get('input')({ text: 'Pi task' }, b.ctx);
+  await control.command('on', a.ctx);
+  assert.equal(other.enabled(b.ctx), false);
+  assert.deepEqual(b.pi.getActiveTools(), ['pi-tool']);
+  assert.equal(b.handlers.get('before_agent_start')({}, b.ctx), undefined);
+  b.handlers.get('agent_end')({}, b.ctx);
+  assert.equal(other.enabled(b.ctx), true);
+  assert.deepEqual(b.pi.getActiveTools(), []);
+  b.handlers.get('input')({ text: 'Official task' }, b.ctx);
+  await control.command('off', a.ctx);
+  assert.equal(other.enabled(b.ctx), true);
+  assert.deepEqual(b.handlers.get('before_agent_start')({}, b.ctx), { systemPrompt: '' });
+  b.handlers.get('agent_end')({}, b.ctx);
+  assert.equal(other.enabled(b.ctx), false);
+  assert.deepEqual(b.pi.getActiveTools(), ['pi-tool']);
+  a.handlers.get('session_shutdown')();
+  b.handlers.get('session_shutdown')();
+});
+
+test('persisted global off overrides the official environment fallback and session default follows it', async () => {
+  const original = process.env.PI_LOCAL_CLI_MODE;
+  process.env.PI_LOCAL_CLI_MODE = 'official';
+  try {
+    const h = fakePi(), settings = createModeSettings();
+    const mode = installOfficialMode(h.pi, tmpdir(), { modeSettings: settings, runner: { busy: () => false, reset() {}, stop() {} } });
+    assert.equal(mode.enabled(h.ctx), true);
+    await mode.command('off', h.ctx);
+    assert.equal(mode.enabled(h.ctx), false);
+    await mode.command('session on', h.ctx);
+    assert.equal(mode.enabled(h.ctx), true);
+    await mode.command('session default', h.ctx);
+    assert.equal(mode.enabled(h.ctx), false);
+    assert.match(mode.help(h.ctx), /Global: Pi/);
+    h.handlers.get('session_shutdown')();
+  } finally {
+    if (original === undefined) delete process.env.PI_LOCAL_CLI_MODE;
+    else process.env.PI_LOCAL_CLI_MODE = original;
+  }
+});
+
 test('the bare command opens a native mode menu; selections and short aliases share the saved mode', async () => {
   const h = fakePi();
   let choose = 0;
@@ -247,6 +331,7 @@ test('the mode switch captures raw input and streams native output without forwa
   } };
   const mode = installOfficialMode(h.pi, tmpdir(), { runner, createStream: fakeStream });
   assert.deepEqual(await h.handlers.get('input')({ text: 'Pi mode' }, h.ctx), { action: 'continue' });
+  h.handlers.get('agent_end')({}, h.ctx);
   await mode.command('mode official', h.ctx);
   assert.equal(mode.enabled(h.ctx), true);
   assert.deepEqual(h.pi.getActiveTools(), []);
@@ -266,6 +351,7 @@ test('the mode switch captures raw input and streams native output without forwa
   assert.equal(retry.stopReason, 'error');
   assert.match(retry.errorMessage, /newly submitted user input/);
   assert.equal(received.length, 1);
+  h.handlers.get('agent_end')({}, h.ctx);
   await mode.command('mode pi', h.ctx);
   assert.equal(mode.enabled(h.ctx), false);
   assert.deepEqual(h.pi.getActiveTools(), ['pi-tool']);
