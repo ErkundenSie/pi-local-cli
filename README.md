@@ -7,7 +7,7 @@
 
 Use the AI coding CLIs you already have installed and signed in to as models inside [Pi](https://github.com/earendil-works/pi).
 
-Choose the Pi tool gateway (default), or **official CLI mode**, where the official runtime owns tools, MCP, skills, plugins and context while Pi displays and saves the conversation.
+An unconfigured install starts in Pi tool-gateway mode. `/lc on` globally enables **official CLI mode**, where the official runtime owns tools, MCP, skills, plugins and context while Pi displays and saves the conversation. The saved global choice carries over to new chats.
 
 Pi starts each CLI as a child process and speaks its native protocol over stdio — Codex App Server for Codex, ACP for the rest. The CLI keeps its own login and talks to its own vendor. Inference never reads credentials or proxies an account. Claude quota comes only from the official CLI command. Grok's last quota fallback may read its own login file, but it does not store, log, or show the token. No Magpie or Bun runtime is required. **Running a CLI locally is not the same as running a model offline.**
 
@@ -37,7 +37,7 @@ A detected executable is not proof of a working sign-in; run `/local-cli doctor`
 ## Requirements
 
 - Node.js 22 or newer.
-- A Pi build that registers native providers with an injectable `fetch` (tested with Pi 1.5.2).
+- A Pi build with native provider registration, custom `fetch` and message streams (currently verified with Pi 1.7.0).
 - At least one supported CLI, signed in from your own terminal.
 
 ## Install
@@ -69,6 +69,8 @@ Restart the Pi Web server, open **Settings → Models → Local CLI** (no API ke
 
 `Antigravity (agy)` and `xAI (Grok/X subscription)` in that list are separate providers, not this extension's `Local CLI`.
 
+After selecting a Local CLI model, run `/lc` in the chat to choose the global mode, or enter `/lc on`. The footer shows `Local CLI · official tools` for official mode and `Local CLI · Pi tools` for the Pi tool gateway. Run `/reload` after updating the extension; if Pi Web still has old commands or model catalogs, restart the service and refresh the page.
+
 ## Model names
 
 ```
@@ -80,12 +82,15 @@ Model discovery runs through the same protocol Pi uses for chat, so no extra log
 
 ## Commands
 
+`/lc` is a full alias of `/local-cli`: every argument and scope is identical. `/lc on`, `/local-cli on` and `/local-cli mode official` all enable the global mode; `/lc off`, `/local-cli off` and `/local-cli mode pi` all disable it globally. `/lc session on` and `/local-cli session on` both affect only the current chat.
+
 | Command | Purpose |
 |---|---|
-| `/lc` or `/local-cli` | Choose a mode and see the current mode; print help without an interactive UI |
+| `/lc` or `/local-cli` | Choose the global mode and see global/current modes; print help without an interactive UI |
 | `/lc on` | Global Official mode: native tools, MCP, skills and plugins |
 | `/lc off` | Global Pi mode: Pi tools |
 | `/lc session on` or `/lc session off` | Override the mode for this chat only |
+| `/lc session` | Open this chat's mode menu, including the option to follow the global mode |
 | `/lc session default` | Make this chat follow the global mode again |
 | `/lc help` | Short commands and help; `/lc` is a full alias of `/local-cli` |
 | `/local-cli mode official\|pi` | Switch the global mode, equivalent to `/lc on\|off` |
@@ -124,9 +129,9 @@ Claude Code itself must be a native executable; only the ACP adapter may be an n
 | Environment variable | Effect |
 |---|---|
 | `PI_LOCAL_CLI_CONFIG` | Absolute path to an alternative executable config |
-| `PI_LOCAL_CLI_MODE=official` | Default new Local CLI conversations to official mode |
+| `PI_LOCAL_CLI_MODE=official` | Default to official mode when no global choice is saved; a choice saved by `/lc off` takes precedence |
 | `PI_LOCAL_CLI_AGY_HOME` | Existing absolute home directory for Antigravity only; defaults to Pi's home |
-| `PI_LOCAL_CLI_AGY_RESUME=0` | Disable on-disk Antigravity checkpoints; keep in-process reuse only |
+| `PI_LOCAL_CLI_AGY_RESUME=0` | Disable Antigravity disk checkpoints in the Pi tool gateway only; does not control official-mode native recovery |
 
 The executable config belongs to the extension user. It is never read from the project being worked on: only configure binaries and scripts you trust, because they run as you.
 
@@ -150,7 +155,7 @@ The override applies to model discovery, chat and quota checks. It changes only 
 Select a **Local CLI** model, then run:
 
 ```text
-/local-cli mode official
+/lc on
 ```
 
 Use `/lc off` to turn it off globally, or `/lc on` to enable it globally. The long forms `/local-cli mode official|pi` and `/local-cli official on|off` are global too. Use `/lc session on|off` for a chat-specific exception and `/lc session default` to follow the global mode again.
@@ -165,6 +170,14 @@ The global choice is stored in `<agentDir>/local-cli/mode.json` (usually `~/.pi/
 Use `/local-cli status` for the native session and `/local-cli usage` for native-reported usage. Pi reserves some slash commands before this plugin sees input; `/local-cli send <raw input>` bypasses Pi command/skill/template expansion. Native command support depends on the CLI's protocol; this is not every feature of its desktop/TUI. Pi summary/model-test/background inference is disabled in this mode so it cannot start extra native tasks.
 
 Other Pi extensions can remain loaded for the host UI; their task tools and injected context are not used by the official runtime. Other model providers are unaffected by this switch.
+
+### Context and history in official mode
+
+- **Context and compaction:** the native CLI owns them. Pi Web's context percentage and window settings remain Pi statistics, not exact native occupancy or a way to expand the model's limit. The extension cancels Pi's manual and automatic compaction; the web Compact button is not forwarded to native compaction. Native commands and automatic compaction depend on the CLI's protocol.
+- **Model and thinking:** Pi selections apply to the next native turn; the current turn keeps its settings. Thinking levels must be supported by the native CLI. Pi's `off` restores the native default, which may still use reasoning.
+- **Usage:** `/lc usage` separately labels Pi's budget, native-reported context, token usage and quota, including missing reports. Completed official turns save their reported usage with Pi session metadata; Pi tool-gateway usage stays in process memory.
+- **Two records:** Pi saves chat messages and the native session ID; Codex saves its own persistent Thread. Other CLIs' persistence, recovery and visibility in their own UI depend on their protocols. Records live on the machine running Pi/the CLI, in their respective user directories; when Pi Web runs on a server, native records are on that server too.
+- **Continuing:** the original Pi chat uses its saved native session ID for recovery when supported and in a valid state. Messages added through another native client are not automatically copied back into Pi, and switching to official mode does not import existing Pi history.
 
 ## Design of the Pi tool gateway
 
@@ -236,7 +249,7 @@ After a completed `agy` turn, the native process is kept for reuse and a checkpo
 
 A restart resumes that native session only when the previous turn completed, the owning process is gone or has released its lease, and the model, settings, tool set and history prefix all match. The old checkpoint is invalidated before the native history is advanced, so a half-finished turn cannot be restored. Checkpoints expire after 6 hours. Branches, compaction, a CLI upgrade or a refused resume fall back to a fresh session with the history Pi already stores. Parked tool calls are never resumed.
 
-Codex keeps in-process threads only: an `ephemeral: true` thread has no rollout on disk, so `thread/resume` after an App Server restart is impossible by design (verified on App Server 0.171.0). Grok and Claude Code do not use on-disk checkpoints yet.
+In Pi tool-gateway mode, Codex keeps in-process threads only: an `ephemeral: true` thread has no rollout on disk, so `thread/resume` after an App Server restart is impossible by design (verified on App Server 0.171.0). Grok and Claude Code do not use on-disk checkpoints yet. Official mode uses native recovery described above, not these tool-gateway checkpoint rules.
 
 ## Notes on behavior
 
@@ -264,7 +277,10 @@ The notes below describe the Pi tool gateway unless official mode is explicitly 
 | `agy models` works over SSH but Pi Web finds no models | Compare doctor's Antigravity home with the terminal's home; sign in as the service user or set `PI_LOCAL_CLI_AGY_HOME` in the service environment |
 | Antigravity model has no thinking levels | Discovery fell back to `agy models`, which fixes the model set but may not describe thinking levels |
 | Turn hangs while a tool runs | `/local-cli status`; the wait is bounded, and a lost bridge is reported rather than retried |
-| Resume never happens (Antigravity) | Turn must have completed, the history prefix must match, and the checkpoint must be under 6 hours old |
+| Resume never happens (Antigravity, Pi tool gateway) | Turn must have completed, the history prefix must match, and the checkpoint must be under 6 hours old |
+| A new chat uses an unexpected mode | Check global/current settings with `/lc help`; `/lc on` enables it globally and `/lc session default` clears this chat's override; select a Local CLI model |
+| `/lc` is missing or hints are outdated after an update | Run `/reload`; for Pi Web, restart the service and refresh the page if needed; check that you updated the service's Pi agent directory |
+| Compact does nothing in official mode | Pi compaction is cancelled; use `/lc usage` for native reports rather than treating Pi's percentage as exact native occupancy |
 
 ## Development
 
@@ -280,7 +296,7 @@ Official-mode integration against an installed Pi SDK (fake native agent, no ven
 node scripts/check-official-pi.mjs /absolute/path/to/pi-coding-agent
 ```
 
-This checks native project tools, raw skill input, ordinary Pi JSONL persistence and native recovery through Pi's real SDK.
+This checks cross-session global mode synchronization, session overrides and following global mode, deferred changes during a running turn, native project tools, raw skill input, ordinary Pi JSONL persistence and native recovery through Pi's real SDK.
 
 The suite covers streaming, usage, tool round-trips, cancellation, lost bridges and processes, checkpoint leases, resume matching and model discovery. Scripts that touch a real CLI or a real Pi Web spend real quota:
 
@@ -297,6 +313,7 @@ Layout:
 |---|---|
 | `index.mjs` | Pi entry point: provider registration, commands, status reporting |
 | `lib/official-mode.mjs`, `lib/official-stream.mjs` | Mode switch, raw input capture, message display and persistence |
+| `lib/mode-settings.mjs`, `lib/command-help.mjs` | Persistent global mode and cross-process synchronization, short-command help and argument completion |
 | `lib/official-runner.mjs`, `lib/official-interaction.mjs` | Complete native turns, recovery, cancellation and native interactions |
 | `lib/provider.mjs` | Turn lifecycle: model routing, parking, reuse, checkpoints |
 | `lib/model-discovery.mjs`, `lib/catalog.mjs` | Executable detection and catalog discovery |

@@ -6,7 +6,7 @@
 
 把本机已安装并登录的 AI 编程 CLI 作为模型接入 [Pi](https://github.com/earendil-works/pi)。
 
-可保留默认的 Pi 工具桥模式，也可开启 **官方 CLI 托管模式**：工具、MCP、技能、插件和上下文由官方运行时管理，Pi 负责显示和保存聊天。
+未配置过模式时使用 Pi 工具桥模式；`/lc on` 可全局开启 **官方 CLI 托管模式**：工具、MCP、技能、插件和上下文由官方运行时管理，Pi 负责显示和保存聊天。保存的全局选择会继续用于新对话。
 
 Pi 以子进程方式启动 CLI，并通过 stdio 使用它自己的协议：Codex 走 App Server，其余走 ACP。CLI 使用自己的登录状态直接访问自己的供应商。推理不读取登录令牌，也不代理账号。Claude 配额只来自官方命令。Grok 的最后一道配额回退可能读取它自己的登录文件，但不保存、不记录、不展示令牌。不需要 Magpie 或 Bun。**本地启动 CLI 不等于离线推理。**
 
@@ -36,7 +36,7 @@ Pi 以子进程方式启动 CLI，并通过 stdio 使用它自己的协议：Cod
 ## 要求
 
 - Node.js 22 或更高版本。
-- 支持原生 provider 注册与自定义 `fetch` 的 Pi（已验证 Pi 1.5.2）。
+- 支持原生 provider 注册、自定义 `fetch` 和消息流的 Pi（当前已验证 Pi 1.7.0）。
 - 至少一个已在终端登录的受支持 CLI。
 
 ## 安装
@@ -68,6 +68,8 @@ pi -e /absolute/path/to/pi-local-cli/index.mjs
 
 列表中的 `Antigravity (agy)` 和 `xAI (Grok/X subscription)` 是独立 provider，不是本插件的 `Local CLI`。
 
+选择 Local CLI 模型后，在聊天框输入 `/lc` 点选全局模式，或直接输入 `/lc on`。底部的 `Local CLI · official tools` 表示官方模式，`Local CLI · Pi tools` 表示 Pi 工具桥模式。更新插件后执行 `/reload`；如果 Pi Web 仍保留旧命令或模型目录，重启服务并刷新网页。
+
 ## 模型命名
 
 ```
@@ -79,12 +81,15 @@ local-cli/<agent>-default          由 CLI 决定使用哪个模型
 
 ## 命令
 
+`/lc` 是 `/local-cli` 的完整别名，所有参数和作用域相同。例如 `/lc on`、`/local-cli on`、`/local-cli mode official` 都是全局开启；`/lc off`、`/local-cli off`、`/local-cli mode pi` 都是全局关闭。`/lc session on` 与 `/local-cli session on` 都只影响当前对话。
+
 | 命令 | 作用 |
 |---|---|
-| `/lc` 或 `/local-cli` | 打开模式选择菜单，显示当前模式；无交互界面时显示帮助 |
+| `/lc` 或 `/local-cli` | 打开全局模式选择菜单，显示全局及当前模式；无交互界面时显示帮助 |
 | `/lc on` | 全局官方模式：使用官方工具、MCP、技能和插件 |
 | `/lc off` | 全局 Pi 模式：使用 Pi 工具 |
 | `/lc session on` 或 `/lc session off` | 仅为当前对话选择官方或 Pi 模式 |
+| `/lc session` | 打开当前对话的模式菜单，也可选择恢复跟随全局 |
 | `/lc session default` | 当前对话恢复跟随全局 |
 | `/lc help` | 查看短命令及帮助；`/lc` 是 `/local-cli` 的完整别名 |
 | `/local-cli mode official\|pi` | 全局切换执行模式，等同于 `/lc on\|off` |
@@ -123,9 +128,9 @@ Claude Code 本体必须是原生可执行文件；只有 ACP 适配器可以是
 | 环境变量 | 作用 |
 |---|---|
 | `PI_LOCAL_CLI_CONFIG` | 指定其他可执行文件配置的绝对路径 |
-| `PI_LOCAL_CLI_MODE=official` | 新的 Local CLI 会话默认开启官方托管模式 |
+| `PI_LOCAL_CLI_MODE=official` | 未保存全局选择时，默认使用官方模式；`/lc off` 保存的全局选择优先于此变量 |
 | `PI_LOCAL_CLI_AGY_HOME` | 仅供 Antigravity 使用的已存在主目录绝对路径；默认继承 Pi 的主目录 |
-| `PI_LOCAL_CLI_AGY_RESUME=0` | 关闭 Antigravity 磁盘恢复点，仅保留进程内复用 |
+| `PI_LOCAL_CLI_AGY_RESUME=0` | 仅在 Pi 工具桥模式中关闭 Antigravity 磁盘恢复点；不控制官方模式的原生会话恢复 |
 
 可执行文件配置属于插件使用者，不会从当前项目读取覆盖。只配置你信任的二进制和脚本，它们以你的身份运行。
 
@@ -149,7 +154,7 @@ Environment=PI_LOCAL_CLI_AGY_HOME=/root
 先选择 **Local CLI** 下的模型，再执行：
 
 ```text
-/local-cli mode official
+/lc on
 ```
 
 用 `/lc off` 全局关闭，或 `/lc on` 全局开启。长命令 `/local-cli mode official|pi` 和 `/local-cli official on|off` 也作用于全局。仅当前对话需要例外时，用 `/lc session on|off`；用 `/lc session default` 恢复跟随全局。
@@ -164,6 +169,14 @@ Environment=PI_LOCAL_CLI_AGY_HOME=/root
 用 `/local-cli status` 查看原生会话，`/local-cli usage` 查看原生报告的用量。部分斜杠命令会先被 Pi 接管，可用 `/local-cli send <原始输入>` 绕过 Pi 命令、技能和模板展开。原生命令能否执行取决于 CLI 协议支持，不等于复制官方桌面/TUI 的全部功能。此模式禁用 Pi 摘要、模型测试等后台推理，避免启动额外的原生任务。
 
 其他 Pi 扩展仍可作为宿主界面的一部分加载，但其任务工具和注入上下文不参与官方运行时。此开关不影响其他模型 Provider。
+
+### 官方模式的上下文与记录
+
+- **上下文和压缩**：由官方 CLI 管理。Pi Web 的上下文百分比及窗口设置仍属于 Pi 统计，不能当作官方会话的精确占用率，也不会扩大官方模型的上限。插件会取消 Pi 的手动和自动压缩，网页“压缩”按钮目前不会转接到官方压缩；原生命令及自动压缩能力取决于对应 CLI 的协议。
+- **模型与思考深度**：Pi 中的选择从下一轮官方任务生效，正在执行的一轮保持原设置。思考档位必须由官方 CLI 支持；Pi 的 `off` 表示恢复官方默认，官方默认仍可能进行推理。
+- **用量**：`/lc usage` 分开显示 Pi 预算、官方报告的上下文、Token 用量及配额；未报告的数据会明确标注。官方模式已完成轮次的用量随 Pi 会话元数据保存，Pi 工具桥模式的用量仅保留在进程内存中。
+- **两份记录**：Pi 保存普通聊天记录及原生会话 ID，Codex 保存自己的持久化 Thread；其他 CLI 的持久化、恢复及官方界面可见性取决于各自协议。记录保存在实际运行 Pi/CLI 的机器及各自用户目录中；例如 Pi Web 在服务器运行时，原生记录也在服务器上。
+- **继续聊天**：在原来的 Pi 对话中续聊会使用已保存的原生会话 ID，在支持且状态正常时恢复官方会话。从其他官方入口新增的消息目前不会自动补回 Pi，切换为官方模式也不会自动导入已有的 Pi 聊天历史。
 
 ## Pi 工具桥模式的设计原则
 
@@ -235,7 +248,7 @@ Pi  ──Chat Completions──▶  进程内适配层  ──stdio JSON-RPC─
 
 重启后只有在以下条件全部满足时才恢复：上一轮正常完成、原宿主进程已退出或已释放租约、模型与设置、工具清单、历史前缀全部匹配。推进原生历史前会先使旧恢复点失效，因此半途中断的轮次无法被恢复。恢复点 6 小时后过期。切换分支、压缩历史、升级 CLI 或恢复被拒时，退回使用 Pi 已保存历史的新会话。挂起中的工具调用永不恢复。
 
-Codex 只保留进程内线程：`ephemeral: true` 的线程没有磁盘 rollout，重启 App Server 后 `thread/resume` 在设计上不可用（已在 App Server 0.171.0 验证）。Grok 和 Claude Code 暂不使用磁盘恢复点。
+在 Pi 工具桥模式中，Codex 只保留进程内线程：`ephemeral: true` 的线程没有磁盘 rollout，重启 App Server 后 `thread/resume` 在设计上不可用（已在 App Server 0.171.0 验证）。Grok 和 Claude Code 暂不使用磁盘恢复点。官方模式使用前文所述的原生会话恢复，不采用这套工具桥恢复点规则。
 
 ## 行为说明
 
@@ -261,7 +274,10 @@ Codex 只保留进程内线程：`ephemeral: true` 的线程没有磁盘 rollout
 | SSH 中 `agy models` 正常，Pi Web 却扫描不到模型 | 比较 doctor 显示的 Antigravity 主目录与终端主目录；用服务用户登录，或在服务环境设置 `PI_LOCAL_CLI_AGY_HOME` |
 | Antigravity 模型没有思考级别 | 目录回退到 `agy models`，模型集合可用但可能不包含思考级别 |
 | 工具执行时轮次卡住 | `/local-cli status`；等待有上限，桥断开会被报告而不是重试 |
-| Antigravity 从不恢复 | 要求上一轮已完成、历史前缀匹配、恢复点未超过 6 小时 |
+| Pi 工具桥模式中 Antigravity 从不恢复 | 要求上一轮已完成、历史前缀匹配、恢复点未超过 6 小时 |
+| 新对话没有使用期望的模式 | 用 `/lc help` 查看全局及当前设置；`/lc on` 全局开启，`/lc session default` 清除当前对话的例外设置；确认选择的是 Local CLI 模型 |
+| 更新后没有 `/lc` 或仍显示旧提示 | 执行 `/reload`；Pi Web 必要时重启服务并刷新网页，检查更新的是服务使用的 Pi 用户目录 |
+| 官方模式下点击“压缩”未生效 | Pi 压缩会被取消；用 `/lc usage` 查看官方报告，不把 Pi 的上下文百分比当作官方精确占用率 |
 
 ## 开发
 
@@ -277,7 +293,7 @@ npm run doctor    # 列出检测到的可执行文件
 node scripts/check-official-pi.mjs /absolute/path/to/pi-coding-agent
 ```
 
-此检查通过真实 Pi SDK 验证项目内原生工具、原始技能输入、普通 Pi JSONL 聊天落盘和原生会话恢复。
+此检查通过真实 Pi SDK 验证全局开关跨会话同步、单对话设置及恢复跟随全局、运行中延后切换模式、项目内原生工具、原始技能输入、普通 Pi JSONL 聊天落盘和原生会话恢复。
 
 测试覆盖流式输出、用量、工具往返、取消、桥与进程丢失、恢复点租约、恢复匹配和模型发现。以下脚本会使用真实 CLI 或真实 Pi Web，消耗真实额度：
 
@@ -294,6 +310,7 @@ node scripts/probe-codex-resume.mjs [codex-model-id]             # 临时线程�
 |---|---|
 | `index.mjs` | Pi 入口：注册 provider、命令和状态上报 |
 | `lib/official-mode.mjs`、`lib/official-stream.mjs` | 模式开关、原文捕获、消息显示和落盘 |
+| `lib/mode-settings.mjs`、`lib/command-help.mjs` | 全局模式持久化与跨进程同步、短命令帮助和参数补全 |
 | `lib/official-runner.mjs`、`lib/official-interaction.mjs` | 完整原生回合、恢复、取消和原生交互 |
 | `lib/provider.mjs` | 轮次生命周期：模型路由、挂起、复用与恢复 |
 | `lib/model-discovery.mjs`、`lib/catalog.mjs` | 可执行文件探测与目录发现 |
